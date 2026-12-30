@@ -1,0 +1,10 @@
+Point { x: 3.0, y: 4.0 } Point { x: 0.0, y: 0.0 } 5.0 Point { x: 6.0, y: 8.0 } true Point { x: 1.0, y: 2.0 }
+red 3.14
+square: blue 4.00
+Square(2.0) true true false
+[3.141592653589793, 4.0]
+Rex true
+Red Green true 6.0 3.0 Circ(2.5)
+b
+some(2) some(1) none
+42 7

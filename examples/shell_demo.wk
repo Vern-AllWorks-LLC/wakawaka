@@ -19,7 +19,7 @@ fn main() {
     }
 
     // Safe variable interpolation (auto-escaped, no injection)
-    let filename = "hello.dt";
+    let filename = "hello.wk";
     let path = "examples";
     let contents = $`cat {path}/{filename}`;
     println(f"\nFirst line of {filename}:");
@@ -27,15 +27,15 @@ fn main() {
 
     // Pipe chains — shell-style pipelines in Wakawaka
     println("\n--- Pipe Chain ---");
-    let dt_files = $`find examples -name "*.dt"`.trim().lines();
-    println(f"Found {dt_files.len()} .dt files:");
+    let dt_files = $`find examples -name "*.wk"`.trim().lines();
+    println(f"Found {dt_files.len()} .wk files:");
     for f in dt_files {
         println(f"  {f}");
     }
 
     // Count words in a file
-    let word_count = $`wc -w examples/hello.dt`.trim().split(" ")[0];
-    println(f"\nhello.dt word count: {word_count}");
+    let word_count = $`wc -w examples/hello.wk`.trim().split(" ")[0];
+    println(f"\nhello.wk word count: {word_count}");
 
     // Run Python one-liner via shell
     let py_result = $`python3 -c "import sys; print(sum(range(10)))"`.trim();

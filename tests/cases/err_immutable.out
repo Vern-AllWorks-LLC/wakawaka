@@ -1,0 +1,5 @@
+error[type]: cannot reassign immutable variable 'x' (declare it with 'var' instead of 'let')
+  --> cases/err_immutable.wk:2:1
+    2 | x = 2;
+      | ^
+exit=1

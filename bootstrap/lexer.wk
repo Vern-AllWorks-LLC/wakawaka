@@ -55,8 +55,8 @@ fn tok(type, value, line) {
 
 fn tokenize(source) {
     let tokens = [];
-    let i = 0;
-    let line = 1;
+    var i = 0;
+    var line = 1;
     let slen = len(source);
 
     while i < slen {
@@ -98,7 +98,7 @@ fn tokenize(source) {
         // Numbers
         if is_digit(c) {
             let start = i;
-            let is_float = false;
+            var is_float = false;
             while i < slen && is_digit(source[i]) {
                 i = i + 1;
             }
@@ -139,7 +139,7 @@ fn tokenize(source) {
         if c == "f" && i + 1 < slen && source[i + 1] == "\"" {
             i = i + 2;
             let parts = [];
-            let buf = "";
+            var buf = "";
             while i < slen && source[i] != "\"" {
                 if source[i] == "\\" && i + 1 < slen {
                     let nc = source[i + 1];
@@ -159,7 +159,7 @@ fn tokenize(source) {
                     }
                     i = i + 1;
                     let expr_start = i;
-                    let depth = 1;
+                    var depth = 1;
                     while i < slen && depth > 0 {
                         if source[i] == "{" { depth = depth + 1; }
                         if source[i] == "}" { depth = depth - 1; }
@@ -185,7 +185,7 @@ fn tokenize(source) {
         // Strings
         if c == "\"" {
             i = i + 1;
-            let buf = "";
+            var buf = "";
             while i < slen && source[i] != "\"" {
                 if source[i] == "\\" && i + 1 < slen {
                     let nc = source[i + 1];
@@ -209,7 +209,7 @@ fn tokenize(source) {
         // Shell expression: $`...`
         if c == "$" && i + 1 < slen && source[i + 1] == "`" {
             i = i + 2;
-            let buf = "";
+            var buf = "";
             while i < slen && source[i] != "`" {
                 buf = buf + source[i];
                 i = i + 1;

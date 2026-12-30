@@ -1,32 +1,24 @@
-name: Build Wakawaka Binaries
+name: Build WakaWaka Binaries
 
-# Builds the single-file `waka` binary (PyInstaller) for Linux x86_64/aarch64,
-# macOS Apple Silicon/Intel and Windows x86_64, smoke-tests each one, and on a
-# v* tag (or a manual run with publish=true) attaches them to the GitHub Release.
+# Builds the single-file, dependency-free `waka` binary (pure C99) for Linux x86_64/aarch64,
+# macOS Apple Silicon/Intel and Windows x86_64, runs the test suite and smoke tests on each,
+# and on a v* tag (or a manual run with publish=true) attaches the binaries to the GitHub Release.
 
 on:
   push:
-    branches: [main]
+    branches: [main, c-port]
     tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Version used in file names and the release (e.g. v1.1.0)'
+        description: 'Version used in file names and the release (e.g. v2.0.0)'
         required: true
       publish:
         description: 'Upload to the GitHub Release (false = build artifacts only)'
         type: boolean
         default: false
-
-env:
-  # Linux builds bundle a python-build-standalone CPython (glibc 2.17
-  # baseline) so the binary runs on older distributions, not just the
-  # runner's glibc.
-  PBS_RELEASE: '20261026'
-  PBS_PYTHON: '3.12.16'
-  PYINSTALLER: '6.11.1'
 
 jobs:
   build:
@@ -37,8 +29,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-22.04,     platform: linux-x86_64,   pytriple: x86_64-unknown-linux-gnu }
-          - { os: ubuntu-22.04-arm, platform: linux-aarch64,  pytriple: aarch64-unknown-linux-gnu }
+          - { os: ubuntu-22.04,     platform: linux-x86_64,  image: quay.io/pypa/manylinux2014_x86_64 }
+          - { os: ubuntu-22.04-arm, platform: linux-aarch64, image: quay.io/pypa/manylinux2014_aarch64 }
           - { os: macos-latest,     platform: macos-arm64 }
           - { os: macos-15-intel,   platform: macos-x86_64 }
           - { os: windows-latest,   platform: windows-x86_64 }
@@ -50,77 +42,79 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python (macOS / Windows)
-        if: runner.os != 'Linux'
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Fetch Python (Linux, python-build-standalone)
+      - name: Build (Linux, glibc 2.17 baseline)
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          F="cpython-${PBS_PYTHON}+${PBS_RELEASE}-${{ matrix.pytriple }}-install_only.tar.gz"
-          U="https://github.com/astral-sh/python-build-standalone/releases/download/${PBS_RELEASE}"
-          cd "$RUNNER_TEMP"
-          curl -fsSLO "$U/$F"
-          curl -fsSL "$U/SHA256SUMS" -o SHA256SUMS
-          grep " $F\$" SHA256SUMS | sha256sum -c -
-          tar -xzf "$F"
+          # Build inside manylinux2014 so the binary only needs glibc >= 2.17.
+          docker run --rm -v "$PWD:/w" -w /w "${{ matrix.image }}" bash -euc '
+            gcc --version | head -1
+            make CC=gcc OPT="-O2" LDFLAGS="-static-libgcc"'
+          sudo chown -R "$(id -u):$(id -g)" .
+          objdump -T waka | grep -o "GLIBC_[0-9.]*" | sort -uV | tail -1
 
-      - name: Build binary
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
         run: |
           set -euo pipefail
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            # Run PyInstaller in a manylinux_2_28 container: it bundles system
-            # libraries such as libgcc_s, which must not need a newer glibc
-            # than the target machines have.
-            docker run --rm -v "$PWD:/w" -v "$RUNNER_TEMP/python:/py" -w /w \
-              -e PYINSTALLER "quay.io/pypa/manylinux_2_28_$(uname -m)" bash -euc '
-                /py/bin/python3 -VV
-                /py/bin/python3 -m pip install --quiet --root-user-action=ignore "pyinstaller==${PYINSTALLER}"
-                /py/bin/python3 build_waka.py'
-            sudo chown -R "$(id -u):$(id -g)" dist build
-          else
-            # python from setup-python (avoids the Microsoft Store python3 stub on Windows)
-            python -VV
-            python -m pip install --quiet "pyinstaller==${PYINSTALLER}"
-            python build_waka.py
-          fi
+          make CC=clang OPT="-O2 -mmacosx-version-min=11.0"
+          file waka
+
+      - name: Set up MSVC (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build (Windows, MSVC)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: build.bat
+
+      - name: Name release asset
+        run: |
           VERSION="${{ github.event.inputs.tag || github.ref_name }}"
           case "$VERSION" in v*) ;; *) VERSION="dev-${GITHUB_SHA::7}" ;; esac
           EXT=""; [ "$RUNNER_OS" = "Windows" ] && EXT=".exe"
           ASSET="waka-${VERSION}-${{ matrix.platform }}${EXT}"
           mkdir -p release
-          cp "dist/waka${EXT}" "release/$ASSET"
+          cp "waka${EXT}" "release/$ASSET"
           (cd release && { command -v sha256sum >/dev/null && sha256sum "$ASSET" || shasum -a 256 "$ASSET"; } > "$ASSET.sha256")
           echo "ASSET=$ASSET" >> "$GITHUB_ENV"
+          echo "EXT=$EXT" >> "$GITHUB_ENV"
 
-      - name: Smoke-test binary
+      - name: Test suite
+        run: tests/run_tests.sh "./waka${EXT}"
+
+      - name: Smoke tests (away from the source tree)
         run: |
           set -euo pipefail
           T="$RUNNER_TEMP/smoke"; rm -rf "$T"; mkdir -p "$T"
-          EXT=""; [ "$RUNNER_OS" = "Windows" ] && EXT=".exe"
           cp "release/$ASSET" "$T/waka$EXT"; chmod +x "$T/waka$EXT"
-          cp examples/hello.wk "$T/"
-          cd "$T"   # away from the source tree: everything must come from the binary
+          cp examples/hello.wk examples/oop_demo.wk examples/ai_demo.wk "$T/"
+          cd "$T"
           ./waka$EXT version
           ./waka$EXT run hello.wk | tee run.txt
           grep -q "Hello, World!" run.txt
+          ./waka$EXT run oop_demo.wk > /dev/null
+          ./waka$EXT run ai_demo.wk > /dev/null
           ./waka$EXT check hello.wk
-          if [ "$RUNNER_OS" != "Windows" ]; then
-            ./waka build hello.wk -o hello_native
-            ./hello_native | tee native.txt
-            grep -q "Hello, World!" native.txt
-          fi
+          ./waka$EXT fmt --check hello.wk || true
+          ./waka$EXT eval --json 'let x = [1, 2, 3]; x.map(|n| n * n)' | tee eval.json
+          grep -q '"value":"\[1, 4, 9\]"' eval.json
+          ./waka$EXT run --json --sandbox -e '$`echo hi`' | grep -q '"kind":"permission"'
+          ./waka$EXT build hello.wk -o hello_native$EXT
+          ./hello_native$EXT | grep -q "Hello, World!"
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"waka_run","arguments":{"code":"println(6 * 7)"}}}' \
+            | ./waka$EXT mcp | tee mcp.txt
+          grep -q '42' mcp.txt
 
-      # Linux: the binary must also run on an older distribution (glibc 2.31).
+      # Linux: the binary must also run on an older distribution.
       - name: Smoke-test on Debian 11 (Linux)
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
           T="$RUNNER_TEMP/smoke"
-          docker run --rm -v "$T:/t" -w /t debian:11-slim sh -c './waka version && ./waka run hello.wk'
+          docker run --rm -v "$T:/t" -w /t debian:11-slim sh -c './waka version && ./waka run hello.wk && ./hello_native'
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -141,6 +135,14 @@ jobs:
             release/${{ env.ASSET }}
             release/${{ env.ASSET }}.sha256
           generate_release_notes: true
+
+  sanitizers:
+    name: linux-asan-gc-stress
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: ASan + UBSan with a GC every 3 allocations
+        run: make test-asan CC=gcc
 
 permissions:
   contents: write

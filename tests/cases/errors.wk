@@ -1,0 +1,25 @@
+fn parse(s: str) -> Result<int, str> {
+    let n = int(s);
+    if n is none { return err(f"bad number: {s}"); }
+    return ok(n);
+}
+fn add_strs(a, b) -> Result<int, str> {
+    let x = parse(a)?;
+    let y = parse(b)?;
+    return ok(x + y);
+}
+println(add_strs("2", "3"), add_strs("2", "z"));
+match add_strs("1", "1") {
+    ok(v) => println(f"ok {v}"),
+    err(e) => println(f"err {e}"),
+}
+fn find(xs, t) -> ?int {
+    for i in 0..xs.len() { if xs[i] == t { return some(i); } }
+    return none;
+}
+println(find([1, 2, 3], 2), find([1], 9), find([1], 9) ?? -1, find([4, 5], 5).unwrap());
+let user = {"name": "Ann", "pet": none};
+println(user?.name, user.pet?.name, user["missing"]?.x ?? "n/a");
+println(some(3).map(|x| x + 1), none.unwrapOr(0), err("e").unwrapOr(5), ok(2).andThen(|v| ok(v * 10)), "5".parseInt(), "x".parseInt());
+let r = parse("oops");
+println(r.isErr(), r.isOk(), r.err(), parse("7").value);

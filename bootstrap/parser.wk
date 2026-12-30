@@ -168,12 +168,12 @@ fn parse_let() {
     advance(); // skip let/var
     let name_tok = expect("IDENT", none);
     let name = name_tok["value"];
-    let type_ann = none;
+    var type_ann = none;
     if at("PUNCT", ":") {
         advance();
         type_ann = expect("IDENT", none)["value"];
     }
-    let value = none;
+    var value = none;
     if at("OP", "=") {
         advance();
         value = parse_expr();
@@ -186,7 +186,7 @@ fn parse_const() {
     advance(); // skip const
     let name_tok = expect("IDENT", none);
     let name = name_tok["value"];
-    let type_ann = none;
+    var type_ann = none;
     if at("PUNCT", ":") {
         advance();
         type_ann = expect("IDENT", none)["value"];
@@ -202,7 +202,7 @@ fn parse_fn() {
     let name_tok = expect("IDENT", none);
     let name = name_tok["value"];
     let params = parse_params();
-    let return_type = none;
+    var return_type = none;
     if at("OP", "->") {
         advance();
         return_type = expect("IDENT", none)["value"];
@@ -217,12 +217,12 @@ fn parse_params() {
     let params = [];
     while !at("PUNCT", ")") {
         let p = expect("IDENT", none)["value"];
-        let type_ann = none;
+        var type_ann = none;
         if at("PUNCT", ":") {
             advance();
             type_ann = expect("IDENT", none)["value"];
         }
-        let default_val = none;
+        var default_val = none;
         if at("OP", "=") {
             advance();
             default_val = parse_expr();
@@ -241,7 +241,7 @@ fn parse_if() {
     let cond = parse_expr();
     let then_block = parse_block();
     let elseifs = [];
-    let else_block = none;
+    var else_block = none;
     while at("KEYWORD", "else") {
         advance();
         if at("KEYWORD", "if") {
@@ -276,7 +276,7 @@ fn parse_for() {
 
 fn parse_return() {
     advance(); // skip return
-    let value = none;
+    var value = none;
     if !at("PUNCT", ";") && !at("PUNCT", "}") && !at("EOF", none) {
         value = parse_expr();
     }
@@ -292,7 +292,7 @@ fn parse_match() {
     while !at("PUNCT", "}") {
         let pattern = parse_expr();
         expect("OP", "=>");
-        let body = none;
+        var body = none;
         if at("PUNCT", "{") {
             body = parse_block();
         } else {
@@ -309,7 +309,7 @@ fn parse_match() {
 fn parse_class() {
     advance(); // skip class
     let name = expect("IDENT", none)["value"];
-    let parent = none;
+    var parent = none;
     if at("KEYWORD", "extends") {
         advance();
         parent = expect("IDENT", none)["value"];
@@ -323,12 +323,12 @@ fn parse_class() {
         } else {
             // Field declaration
             let fname = expect("IDENT", none)["value"];
-            let ftype = none;
+            var ftype = none;
             if at("PUNCT", ":") {
                 advance();
                 ftype = expect("IDENT", none)["value"];
             }
-            let fdefault = none;
+            var fdefault = none;
             if at("OP", "=") {
                 advance();
                 fdefault = parse_expr();
@@ -349,7 +349,7 @@ fn parse_struct() {
     let fields = [];
     while !at("PUNCT", "}") {
         let fname = expect("IDENT", none)["value"];
-        let ftype = none;
+        var ftype = none;
         if at("PUNCT", ":") {
             advance();
             ftype = expect("IDENT", none)["value"];
@@ -378,7 +378,7 @@ fn parse_enum() {
 fn parse_import() {
     advance(); // skip import
     let path = expect("STR", none)["value"];
-    let alias = none;
+    var alias = none;
     if at("KEYWORD", "as") {
         advance();
         alias = expect("IDENT", none)["value"];
@@ -409,7 +409,7 @@ fn parse_expr() {
 }
 
 fn parse_pipe() {
-    let left = parse_or();
+    var left = parse_or();
     while at("OP", "|>") {
         advance();
         let right = parse_or();
@@ -419,7 +419,7 @@ fn parse_pipe() {
 }
 
 fn parse_or() {
-    let left = parse_and();
+    var left = parse_and();
     while at("OP", "||") || at("KEYWORD", "or") {
         advance();
         let right = parse_and();
@@ -429,7 +429,7 @@ fn parse_or() {
 }
 
 fn parse_and() {
-    let left = parse_equality();
+    var left = parse_equality();
     while at("OP", "&&") || at("KEYWORD", "and") {
         advance();
         let right = parse_equality();
@@ -439,7 +439,7 @@ fn parse_and() {
 }
 
 fn parse_equality() {
-    let left = parse_comparison();
+    var left = parse_comparison();
     while at("OP", "==") || at("OP", "!=") {
         let op = advance()["value"];
         let right = parse_comparison();
@@ -449,7 +449,7 @@ fn parse_equality() {
 }
 
 fn parse_comparison() {
-    let left = parse_bitor();
+    var left = parse_bitor();
     while at("OP", "<") || at("OP", ">") || at("OP", "<=") || at("OP", ">=") {
         let op = advance()["value"];
         let right = parse_bitor();
@@ -465,7 +465,7 @@ fn parse_comparison() {
 }
 
 fn parse_bitor() {
-    let left = parse_bitxor();
+    var left = parse_bitxor();
     while at("OP", "|") {
         advance();
         let right = parse_bitxor();
@@ -475,7 +475,7 @@ fn parse_bitor() {
 }
 
 fn parse_bitxor() {
-    let left = parse_bitand();
+    var left = parse_bitand();
     while at("OP", "^") {
         advance();
         let right = parse_bitand();
@@ -485,7 +485,7 @@ fn parse_bitxor() {
 }
 
 fn parse_bitand() {
-    let left = parse_add();
+    var left = parse_add();
     while at("OP", "&") {
         advance();
         let right = parse_add();
@@ -495,7 +495,7 @@ fn parse_bitand() {
 }
 
 fn parse_add() {
-    let left = parse_mul();
+    var left = parse_mul();
     while at("OP", "+") || at("OP", "-") {
         let op = advance()["value"];
         let right = parse_mul();
@@ -505,7 +505,7 @@ fn parse_add() {
 }
 
 fn parse_mul() {
-    let left = parse_unary();
+    var left = parse_unary();
     while at("OP", "*") || at("OP", "/") || at("OP", "%") {
         let op = advance()["value"];
         let right = parse_unary();
@@ -529,7 +529,7 @@ fn parse_unary() {
 }
 
 fn parse_postfix() {
-    let expr = parse_primary();
+    var expr = parse_primary();
     while true {
         // Member access: expr.name
         if at("PUNCT", ".") {
@@ -653,7 +653,7 @@ fn parse_primary() {
             if at("PUNCT", ",") { advance(); }
         }
         expect("OP", "|");
-        let body = none;
+        var body = none;
         if at("PUNCT", "{") {
             body = parse_block();
         } else {

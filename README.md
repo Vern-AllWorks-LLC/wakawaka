@@ -1,6 +1,6 @@
 # WakaWaka
 
-WakaWaka (`.wk`) is a modern, multi-paradigm, AI-native programming language from OpenCan.ai that fuses Rust-style safety, Go-style concurrency, Python-style expressiveness, and Zig-style compile-time evaluation. It runs interpreted via `waka run` or transpiles to C99 for native binaries, and ships batteries-included: a formatter, type checker, REPL, web server, and first-class tensors, autodiff, ML pipelines, and model I/O. Safety is the default — Option/Result types eliminate null crashes, while shell and SQL literals auto-escape interpolated values to prevent injection.
+WakaWaka (`.wk`) is a modern, multi-paradigm, AI-native programming language from OpenCan.ai that fuses Rust-style safety, Go-style concurrency, Python-style expressiveness, and Zig-style compile-time evaluation. The toolchain is a single dependency-free executable written in portable C99 (Linux, macOS and Windows). It runs programs with `waka run`, packages them as standalone native executables with `waka build`, and ships batteries-included: a comment-preserving formatter, a type checker, a REPL, a web server, and first-class tensors, autodiff, ML models, pipelines and model I/O. It is built to be driven by AI agents as well as people: machine-readable `--json` results, a capability sandbox with resource limits, a JSON-lines REPL, an MCP server (`waka mcp`) and built-in reference docs (`waka doc`). Safety is the default — Option/Result types eliminate null crashes, while shell and SQL literals auto-escape interpolated values to prevent injection.
 
 ## Language Basics & Syntax
 
@@ -375,14 +375,13 @@ let batches = pipeline.from(raw_samples)
 
 ### Model I/O & Provenance
 
-Save and load tensor weight maps in the native WKTM format, attach provenance metadata, and import external `GGUF` (llama.cpp) and `ONNX` weights.
+Save and load tensor weight maps in the native WKTM format, attach provenance metadata, and import external `GGUF` (llama.cpp) weights (F32/F16 tensors). ONNX inference is not built in; use `import python "onnxruntime"`.
 
 ```
 model.save(weights, "my_model.wktm");
 model.setMeta(weights, "author", "WakaDemo");
 let loaded = model.load("my_model.wktm");
 let llama = model.loadGGUF("llama-7b.gguf");
-let onnx = model.loadONNX("resnet50.onnx");
 ```
 
 **Use case:** Persist trained checkpoints with metadata and load pretrained LLM or vision weights from standard formats.
@@ -403,7 +402,7 @@ if gpu.available() {
 
 ### Built-in Statistics & Scikit-style ML
 
-The `stats` module offers dependency-free descriptive statistics, while `ml` wraps regression, clustering, and train/test splitting.
+The `stats` module offers dependency-free descriptive statistics, and `ml` provides linear/ridge/logistic regression, k-means clustering and train/test splitting implemented natively (no scikit-learn needed).
 
 ```
 println(f"Mean: {stats.mean(data):.3f}");
@@ -588,57 +587,107 @@ let msg: str = "hello";
 
 **Use case:** Stand up small dynamic web apps or admin pages with no external web framework, using PHP-style templating.
 
+## AI Agents
+
+### The `ai` module (Claude)
+
+`ai.complete`, `ai.chat`, `ai.json` (structured output against a JSON schema) and `ai.agent` call the Claude Messages API directly from WakaWaka. `ai.agent` runs a tool-use loop in which ordinary WakaWaka functions are the tools; their JSON schemas come from the parameter annotations.
+
+```
+fn weather(city: str) -> str { return f"Sunny and 22C in {city}"; }
+
+let r = ai.agent("Should I bring an umbrella in Paris today?", tools: [weather]);
+println(r.text);
+for step in r.steps { println(f"called {step.tool}({step.input}) -> {step.output}"); }
+
+let person = ai.json("Extract: Ana is 34 and lives in Lisbon", schema: {
+    "type": "object",
+    "properties": {"name": {"type": "string"}, "age": {"type": "integer"}, "city": {"type": "string"}},
+    "required": ["name", "age", "city"], "additionalProperties": false,
+});
+```
+
+The default model is `claude-opus-5-5` (override with `model:`); `effort:`, `system:` and `max_tokens:` are passed through. Credentials come from `ant auth login` (browser sign-in), `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`. Requests need network access (`--allow-net` under the sandbox).
+
+### Machine-readable results
+
+Every command an agent uses has a JSON mode:
+
+```
+$ waka run --json app.wk
+{"ok":false,"exit_code":1,"stdout":"before\n","stderr":"","error":{"kind":"index","message":"index 5 out of bounds (length 3)","file":"app.wk","line":1,"col":25,"source":"fn inner(xs) { return xs[5]; }","stack":[{"fn":"outer","file":"app.wk","line":4},{"fn":"inner","file":"app.wk","line":2}]},"duration_ms":0.4,"truncated":false}
+
+$ waka eval --json 'let xs = [1, 2, 3]; xs.map(|n| n * n)'
+{"ok":true,"exit_code":0,"stdout":"","stderr":"","error":null,"value":"[1, 4, 9]","duration_ms":0.2,"truncated":false}
+
+$ waka check --json app.wk      # diagnostics with severity, code, line, col, hint
+$ waka fmt --json --stdout app.wk
+```
+
+Exit codes: `0` success, `1` runtime error or panic, `2` syntax/usage error, `3` `check` found errors, `124` time limit.
+
+### Sandbox and limits
+
+`--sandbox` denies shell commands, network, foreign-function interop and environment variables, and limits file access to the working and temp directories. Grant capabilities one by one with `--allow-shell`, `--allow-net`, `--allow-ffi`, `--allow-env`, `--allow-read[=PATH]`, `--allow-write[=PATH]` (or `--allow-all`). Bound a run with `--timeout SECONDS`, `--max-memory MB`, `--max-output BYTES` and `--max-steps N`; `--seed N` makes `rand` deterministic. Denials are reported as `permission` errors that say which flag would allow the operation.
+
+### MCP server
+
+`waka mcp` speaks the Model Context Protocol over stdio, so any MCP client can run, evaluate, check and format WakaWaka code. Register it with command `waka` and argument `mcp` (for Claude Code: `claude mcp add waka -- waka mcp`). Tools:
+
+| Tool | Purpose |
+|---|---|
+| `waka_run` | Run `code` or a `file` in a fresh sandboxed process (args, stdin, timeout, `allow` capabilities, cwd) |
+| `waka_eval` | Evaluate code in a persistent named session (state survives between calls) |
+| `waka_reset` | Discard a session |
+| `waka_check` | Static diagnostics without running |
+| `waka_format` | Format source, comments preserved |
+| `waka_docs` | Language and library reference by topic |
+
+Code runs sandboxed by default; pass `"sandbox": false` or `"allow": ["net", "shell"]` to grant more.
+
+### JSON-lines REPL and built-in docs
+
+`waka repl --jsonl` keeps one interpreter alive and answers one JSON request per line (`{"id": 1, "code": "...", "timeout": 10}`, or raw code) with `{"id", "ok", "value", "stdout", "stderr", "error", "duration_ms"}`. `waka doc <topic>` (or `waka doc all`) prints a compact language and standard-library reference; `waka doc stdlib` is generated from the running binary, so it always matches it.
+
 ## Building for macOS, Linux & Windows
 
-WakaWaka is written in Python and packaged into a single self-contained `waka` executable with PyInstaller. Build natively on each OS — PyInstaller does not cross-compile. The optional `waka build` command (which transpiles a `.wk` program to C99 and compiles it) additionally needs a C compiler — gcc, clang, or MSVC — on that machine.
+WakaWaka is written in portable C99 with no third-party dependencies: the interpreter, garbage collector, regex engine, YAML/JSON/CSV parsers, hashing, tensors and ML models are all part of the source tree. Optional integrations are loaded at runtime only when used: `libsqlite3` for `sql`, `libcurl` (or the `curl` command) for HTTPS, `libpython3` for Python interop, OpenCL for `gpu`, and `node`/`java`/`swift` executables for those bridges.
 
 ### Prebuilt downloads
 
-Single-file `waka` binaries for Linux (x86_64, aarch64), macOS (Apple Silicon, Intel) and Windows (x86_64) are on the GitHub Release and <https://vernallworks.com/downloads.php>. Rename the download to `waka` (`waka.exe` on Windows), make it executable (`chmod +x waka`), and put it on your PATH. `waka build` additionally needs gcc or clang.
+Single-file `waka` binaries for Linux (x86_64, aarch64; glibc 2.17+), macOS (Apple Silicon, Intel) and Windows (x86_64) are on the GitHub Release and <https://vernallworks.com/downloads.php>. Rename the download to `waka` (`waka.exe` on Windows), make it executable (`chmod +x waka`), and put it on your PATH.
 
 **Tip:** The binaries are not code-signed. On macOS, clear the download quarantine with `xattr -d com.apple.quarantine waka`; on Windows, SmartScreen may ask you to confirm the first run.
 
-### Linux
+### From source
 
 ```
-# Requires Python 3.10+ and pip
-git clone https://github.com/Vern-AllWorks-LLC/wakawaka.git
-cd wakawaka
-python3 build_waka.py        # bundles with PyInstaller -> dist/waka
-./dist/waka run examples/hello.wk
+make                 # Linux / macOS (gcc or clang) -> ./waka
+make test            # run the test suite
+make test-asan       # sanitizers + garbage-collector stress
+build.bat            # Windows, from a Visual Studio Developer Command Prompt -> waka.exe
+make CC=x86_64-w64-mingw32-gcc EXE=.exe    # Windows with MinGW
+cmake -B build && cmake --build build      # any platform with CMake
 ```
 
-**Tip:** Build on an older distro (e.g. Ubuntu 20.04) so the binary runs across a wide range of glibc versions.
+### Standalone executables
 
-### macOS
-
-```
-# Requires Python 3.10+  (brew install python)
-git clone https://github.com/Vern-AllWorks-LLC/wakawaka.git
-cd wakawaka
-python3 build_waka.py        # -> dist/waka
-```
-
-**Tip:** Build once on Apple Silicon and once on Intel (or with a universal2 Python) for both arches, then codesign + notarize to avoid Gatekeeper warnings.
-
-### Windows
-
-```
-:: Requires Python 3.10+ from python.org
-git clone https://github.com/Vern-AllWorks-LLC/wakawaka.git
-cd wakawaka
-python build_waka.py         :: -> dist\waka.exe
-```
-
-**Tip:** Sign `waka.exe` with an Authenticode certificate so SmartScreen does not flag an unknown publisher.
+`waka build app.wk -o app` copies the `waka` executable and embeds `app.wk` plus every `.wk` file it imports. The result runs on any machine of the same OS and architecture with no compiler, interpreter or files next to it; command-line arguments go to the program (`os.args()`). On macOS the program is stored in a reserved region of the binary (up to 1 MB of source) and the output is ad-hoc signed with `codesign`.
 
 ### Automated builds (GitHub Actions)
 
-`.github/workflows/build.yml` builds the `waka` binary on `ubuntu-22.04`, `ubuntu-22.04-arm`, `macos-latest`, `macos-15-intel` and `windows-latest` runners. Linux builds bundle a python-build-standalone CPython so the binary runs on glibc 2.17+ distributions (also tested on Debian 11). Each binary is smoke-tested away from the source tree (`version`, `run`, `check`, and on Linux/macOS `build` plus running the native result); a `v*` tag attaches them, with SHA-256 files, to the GitHub Release.
+`.github/workflows/build.yml` builds on `ubuntu-22.04` and `ubuntu-22.04-arm` (inside manylinux2014 containers, so the binary needs only glibc 2.17; also tested on Debian 11), `macos-latest`, `macos-15-intel` and `windows-latest` (MSVC). Each binary runs the test suite and smoke tests away from the source tree (`run`, `check`, `eval --json`, the sandbox, `build` plus running the result, and an MCP round trip); a sanitizer job runs the tests under ASan/UBSan with a garbage collection every few allocations. A `v*` tag attaches the binaries, with SHA-256 files, to the GitHub Release.
 
-**Use case:** Produce macOS, Linux and Windows binaries reproducibly from one push; add signing/notarization steps with your certificates stored as encrypted secrets.
+### Changes from 1.x (Python implementation)
 
----
+- f-string format specs are honoured (`{x:.2f}` used to print the full value), matching the documentation.
+- `defer` runs when the enclosing function returns (it used to run at the end of each block).
+- Instances print as `Point { x: 1.0, y: 2.0 }` instead of `<Point>`; enum variants print as `Circle(5.0)`.
+- Calling a function with too many arguments, a missing argument or an unknown keyword is now an error.
+- Integers are 64-bit; overflow is reported as an error instead of growing into a big integer.
+- New syntax: `import` inside functions, destructuring (`let a, b = ...`, `a, b = b, a`, `for k, v in m`), `in` / `not in` / `is`, `||` and `fn(x) { }` closures, spreads (`f(..args)`, `[..a, ..b]`), list/map `+`, negative indexing.
+- `ml` models are native; `DataFrame` and `plot` are native (plots are written as SVG); `model.loadONNX` is no longer built in.
+- The 1.x C transpiler (`runtime/`, `bootstrap/`) is superseded by `waka build`; both directories are kept for reference.
 
 ## Documentation
 

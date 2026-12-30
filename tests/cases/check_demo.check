@@ -1,0 +1,22 @@
+cases/check_demo.wk:3:1: error[immutable-assign]: cannot reassign immutable variable 'size'
+    3 | size = 4;
+      | ^
+  hint: declare 'size' with 'var' instead of 'let' (line 2)
+cases/check_demo.wk:4:13: error[arg-count]: area() missing required argument 'h'
+    4 | println(area(2.0));
+      |             ^
+cases/check_demo.wk:5:9: error[undefined-name]: undefined name 'totl'
+    5 | println(totl);
+      |         ^
+  hint: did you mean 'bool'?
+cases/check_demo.wk:6:14: warning[type-mismatch]: 's' is declared as int but initialised with str
+    6 | let s: int = "text";
+      |              ^
+cases/check_demo.wk:7:15: warning[unused-variable]: variable 'tmp' is never used
+    7 | fn unused() { let tmp = 1; return 2; println("never"); }
+      |               ^
+  hint: remove it, or prefix the name with '_' if it is intentionally unused
+cases/check_demo.wk:7:45: warning[unreachable]: unreachable code after 'return'
+    7 | fn unused() { let tmp = 1; return 2; println("never"); }
+      |                                             ^
+cases/check_demo.wk: 3 error(s), 3 warning(s)

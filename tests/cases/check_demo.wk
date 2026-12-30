@@ -1,0 +1,7 @@
+fn area(w: float, h: float) -> float { return w * h; }
+let size = 3;
+size = 4;
+println(area(2.0));
+println(totl);
+let s: int = "text";
+fn unused() { let tmp = 1; return 2; println("never"); }

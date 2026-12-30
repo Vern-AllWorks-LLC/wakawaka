@@ -1,0 +1,32 @@
+fn worker(id, ch) {
+    for i in 0..3 { ch <- id * 10 + i; }
+}
+let ch = chan(0);
+go worker(1, ch);
+go worker(2, ch);
+var got = [];
+for _ in 0..6 { got.push(recv(ch)); }
+println(sorted(got));
+let done = chan(1);
+go { sleep(0.01); done <- "finished"; };
+println(<-done);
+let results = chan(0);
+for i in 0..4 { go fn(n) { results <- n * n; }(i); }
+var squares = [];
+for _ in 0..4 { squares.push(results.recv()); }
+println(sorted(squares));
+let c2 = chan(0);
+go { for i in 0..3 { c2.send(i); } c2.close(); };
+var acc = [];
+for v in c2 { acc.push(v); }
+println(acc, c2.tryRecv());
+actor Counter {
+    var n: int = 0;
+    fn add(var self, k: int) { self.n += k; }
+}
+let ctr = spawn Counter.new();
+ctr.add(5);
+ctr.add(6);
+println(ctr.n);
+async fn fetch(x) { return x * 2; }
+println(await fetch(21));

@@ -1,0 +1,9 @@
+before
+error[index]: index 5 out of bounds (length 3)
+  --> cases/err_runtime.wk:1:25
+    1 | fn inner(xs) { return xs[5]; }
+      |                         ^
+stack (most recent call last):
+    outer() called at cases/err_runtime.wk:4
+    inner() called at cases/err_runtime.wk:2
+exit=1

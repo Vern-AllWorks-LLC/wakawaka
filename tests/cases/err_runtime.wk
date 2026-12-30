@@ -1,0 +1,4 @@
+fn inner(xs) { return xs[5]; }
+fn outer() { return inner([1, 2, 3]); }
+println("before");
+outer();

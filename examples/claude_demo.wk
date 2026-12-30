@@ -1,0 +1,36 @@
+// Claude-powered features of the ai module. Needs credentials:
+//   ant auth login   (or set ANTHROPIC_API_KEY)
+// Run: waka run examples/claude_demo.wk   (under --sandbox add --allow-net)
+
+println("--- ai.complete");
+let r = ai.complete("Reply with exactly the word: pong", effort: "low", max_tokens: 2000);
+println(f"text={r.text!r} stop={r.stop_reason} refused={r.refused} model={r.model}");
+println(f"usage in={r.usage.input_tokens} out={r.usage.output_tokens}");
+
+println("--- ai.chat");
+let c = ai.chat([
+    {"role": "user", "content": "My name is Ada."},
+    {"role": "assistant", "content": "Nice to meet you, Ada."},
+    {"role": "user", "content": "What is my name? Answer with one word."},
+], system: "You are terse.", effort: "low", max_tokens: 2000);
+println(f"text={c.text!r}");
+
+println("--- ai.json");
+let p = ai.json("Extract the person: Ana is 34 and lives in Lisbon.", effort: "low", max_tokens: 2000, schema: {
+    "type": "object",
+    "properties": {"name": {"type": "string"}, "age": {"type": "integer"}, "city": {"type": "string"}},
+    "required": ["name", "age", "city"],
+    "additionalProperties": false,
+});
+println(f"parsed={p} age+1={p.age + 1}");
+
+println("--- ai.agent");
+fn weather(city: str) -> str {
+    return match city { "Paris" => "rain, 12C", "Lisbon" => "sunny, 24C", _ => "unknown" };
+}
+fn add(a: int, b: int) -> int { return a + b; }
+let ag = ai.agent("Use the tools: get the weather in Paris and in Lisbon, and compute 1234 + 4321. Then answer in one short sentence.",
+                  tools: [weather, add], effort: "low", max_tokens: 4000, max_turns: 6);
+println(f"turns={ag.turns} stop={ag.stop_reason}");
+for s in ag.steps { println(f"  tool {s.tool}({s.input}) -> {s.output} error={s.error}"); }
+println(f"answer={ag.text!r}");

@@ -1,0 +1,4 @@
+cases/err_syntax.wk:1:12: error[syntax]: expected a parameter name, found '{'
+    1 | fn broken( {
+      |            ^
+exit=2

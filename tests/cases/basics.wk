@@ -1,0 +1,23 @@
+// arithmetic, strings, format specs
+let a = 7;
+let b = 2;
+println(a / b, a % b, -7 / 2, -7 % 2, 7.0 / 2, 2 ** 10, 2 ** -1);
+println(f"{3.14159:.2f}|{42:>6}|{42:<6}|{42:^6}|{255:x}|{255:#X}|{10:b}|{1234567:,}|{0.125:.1%}|{3:03d}");
+println(f"{"hi":*^8}|{"left":<8}|{true}|{none}|{[1, "a"]}|{1e20}|{0.1 + 0.2}|{1.0}|{1e-5}");
+let name = "Waka";
+println(f"{name=} {name!r} {{literal}}");
+println("abc" + 1, 1.5 + 1, "ab" * 3, [1, 2] + [3], len("héllo"), "héllo"[1], "héllo"[1:3]);
+println("a,b,,c".split(","), "  pad  ".trim(), "x".padStart(3, "0"), "Hello World".lower(), "abc".upper());
+println("hello world".split(), "one two".replace("o", "0"), "abcabc".count("b"), "abc".indexOf("c"));
+let s = "The quick brown fox";
+println(s.startsWith("The"), s.endsWith("fox"), s.contains("quick"), "quick" in s, "slow" not in s);
+println(int("42"), int("x"), float("2.5"), "17" as int, 3.99 as int, 5 as float, 0 as bool, "0x1f" as int);
+println(typeof(1), typeof(1.0), typeof("s"), typeof([]), typeof({}), typeof(none), type([]));
+println(1 is int, 1.0 is int, "s" is str, none is ?int, [1] is list);
+var x = 10;
+x += 5; x -= 3; x *= 2; x /= 4; x **= 2;
+println(x);
+let big = 9223372036854775807;
+println(big);
+println(0xff, 0b1010, 0o17, 1_000_000, 1.5e3);
+println(10 > 3 && 3 > 1, false || "fallback", none ?? "default", !true, 5 & 3, 5 | 3, 5 ^ 3, ~5, 1 << 4, 256 >> 2);

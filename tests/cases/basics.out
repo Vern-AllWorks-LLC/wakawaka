@@ -1,0 +1,15 @@
+3 1 -4 1 3.5 1024 0.5
+3.14|    42|42    |  42  |ff|0XFF|1010|1,234,567|12.5%|003
+***hi***|left    |true|none|[1, a]|1e+20|0.30000000000000004|1.0|1e-05
+name="Waka" "Waka" {literal}
+abc1 2.5 ababab [1, 2, 3] 5 é él
+[a, b, , c] pad 00x hello world ABC
+[hello, world] 0ne tw0 2 2
+true true true true true
+42 none 2.5 17 3 5.0 false 31
+int float str [] map none list
+true false true true true
+36
+9223372036854775807
+255 10 15 1000000 1500.0
+true fallback default false 1 7 6 -6 16 64

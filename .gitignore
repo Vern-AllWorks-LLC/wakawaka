@@ -1,8 +1,7 @@
-__pycache__/
-*.pyc
-*.o
-*.db
+/build/
 /waka
-/hello
-/waka.c
-/hello.c
+/waka.exe
+*.o
+*.obj
+*.db
+__pycache__/

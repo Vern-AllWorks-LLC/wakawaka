@@ -1,0 +1,6 @@
+ok(5) err(bad number: z)
+ok 2
+some(1) none -1 1
+Ann none n/a
+some(4) 0 5 ok(20) ok(5) err(invalid integer: "x")
+true false some(bad number: oops) 7

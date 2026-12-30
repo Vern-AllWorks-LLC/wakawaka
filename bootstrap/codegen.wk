@@ -23,7 +23,7 @@ fn fresh_fn() {
 
 fn mangle(name) {
     // Replace non-alnum with _
-    let result = "_v_";
+    var result = "_v_";
     for c in name {
         if (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c == "_" {
             result = result + c;
@@ -35,7 +35,7 @@ fn mangle(name) {
 }
 
 fn ind() {
-    let s = "";
+    var s = "";
     for i in range(0, _indent) {
         s = s + "    ";
     }
@@ -67,7 +67,7 @@ fn generate(program) {
     }
 
     // Assemble output
-    let out = "";
+    var out = "";
     out = out + "#include \"waka_runtime.h\"\n\n";
 
     // Forward declarations
@@ -268,7 +268,7 @@ fn gen_stmt(node) {
 
     if ntype == "fn" {
         // Generate lifted C function
-        let cname = node["__cname"];
+        var cname = node["__cname"];
         if cname == none {
             cname = fresh_fn();
             node["__cname"] = cname;
@@ -291,10 +291,10 @@ fn gen_stmt(node) {
         let expr_c = gen_expr(node["expr"]);
         lines.push(f"{ind()}{{ WkVal {match_var} = {expr_c};");
         let arms = node["arms"];
-        let first = true;
+        var first = true;
         for arm in arms {
             let pat_c = gen_expr(arm["pattern"]);
-            let keyword = "if";
+            var keyword = "if";
             if !first { keyword = "else if"; }
             lines.push(f"{ind()}{keyword} (wk_equal({match_var}, {pat_c})) {{");
             _indent = _indent + 1;
@@ -334,7 +334,7 @@ fn gen_fn_body(node) {
     let params = node["params"];
     let body = node["body"];
 
-    let fn_code = f"static WkVal {cname}(WkVal *args, int argc, WkFunc *fn) {{\n";
+    var fn_code = f"static WkVal {cname}(WkVal *args, int argc, WkFunc *fn) {{\n";
     fn_code = fn_code + "    (void)fn; (void)argc;\n";
 
     // Bind params from args array
@@ -363,7 +363,7 @@ fn gen_fn_body(node) {
 
 fn gen_class(node) {
     let name = node["name"];
-    let cname = node["__cname"];
+    var cname = node["__cname"];
     if cname == none {
         cname = f"_wk_cls_{name}";
         node["__cname"] = cname;
@@ -380,7 +380,7 @@ fn gen_class(node) {
 
     // Build field name array
     let fnames_var = f"_fnames_{name}";
-    let field_decl = f"static const char *{fnames_var}[] = {{";
+    var field_decl = f"static const char *{fnames_var}[] = {{";
     if fields != none {
         for f in fields {
             field_decl = field_decl + f"\"{f[\"name\"]}\", ";
@@ -391,10 +391,10 @@ fn gen_class(node) {
 
     // Build method table
     let meth_var = f"_methods_{name}";
-    let nmethods = 0;
+    var nmethods = 0;
     if methods != none { nmethods = len(methods); }
     if nmethods > 0 {
-        let meth_decl = f"static WkMethod {meth_var}[] = {{";
+        var meth_decl = f"static WkMethod {meth_var}[] = {{";
         for m in methods {
             meth_decl = meth_decl + f"{{\"{m[\"name\"]}\", NULL}}, ";
         }
@@ -403,7 +403,7 @@ fn gen_class(node) {
     }
 
     // Init code for class registration
-    let nfields = 0;
+    var nfields = 0;
     if fields != none { nfields = len(fields); }
     _init_lines.push(f"{cname}.name = \"{name}\";");
     _init_lines.push(f"{cname}.parent = NULL;");
@@ -462,7 +462,7 @@ fn gen_expr(node) {
         if len(parts) == 0 {
             return "wk_make_strz(\"\")";
         }
-        let result = "wk_make_strz(\"\")";
+        var result = "wk_make_strz(\"\")";
         for p in parts {
             if p["kind"] == "lit" {
                 let escaped = c_escape(p["val"]);
@@ -567,7 +567,7 @@ fn gen_expr(node) {
         let tv = fresh_var();
         // Use inline block expression (GCC extension) or build manually
         // For portability, use a helper approach
-        let parts = f"({{ WkVal {tv} = wk_make_list(); ";
+        var parts = f"({{ WkVal {tv} = wk_make_list(); ";
         for e in elems {
             parts = parts + f"wk_list_push_raw({tv}.as.list, {gen_expr(e)}); ";
         }
@@ -581,7 +581,7 @@ fn gen_expr(node) {
             return "wk_make_map()";
         }
         let tv = fresh_var();
-        let parts = f"({{ WkVal {tv} = wk_make_map(); ";
+        var parts = f"({{ WkVal {tv} = wk_make_map(); ";
         for e in entries {
             let key_c = gen_expr(e["key"]);
             let val_c = gen_expr(e["value"]);
@@ -712,7 +712,7 @@ fn builtin_name(name) {
 // ── C string escaping ──────────────────────────────────────────────────────
 
 fn c_escape(s) {
-    let result = "";
+    var result = "";
     for c in s {
         if c == "\\" { result = result + "\\\\"; }
         else if c == "\"" { result = result + "\\\""; }

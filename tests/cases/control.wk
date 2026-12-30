@@ -1,0 +1,37 @@
+fn classify(n) {
+    return match n {
+        0 => "zero",
+        1 | 2 => "small",
+        3..=9 => "medium",
+        x if x < 0 => "negative",
+        _ => "large",
+    };
+}
+for n in [0, 2, 5, -3, 50] { print(classify(n), " "); }
+println();
+var total = 0;
+for (var i = 0; i < 10; i += 1) {
+    if i % 2 == 0 { continue; }
+    total += i;
+}
+println(total);
+outer: for i in 0..5 {
+    for j in 0..5 {
+        if i * j == 6 { println(f"found {i},{j}"); break outer; }
+    }
+}
+var k = 0;
+do { k += 1; } while k < 3;
+println(k);
+var w = 0;
+while true { w += 1; if w >= 4 { break; } }
+println(w);
+let grade = if total > 20 { "high" } else { "low" };
+println(grade);
+let v = match (1, "x") {
+    (1, s) => f"one and {s}",
+    _ => "other",
+};
+println(v);
+let block_val = { let t = 5; t * 2 };
+println(block_val);

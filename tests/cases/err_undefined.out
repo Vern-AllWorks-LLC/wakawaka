@@ -1,0 +1,5 @@
+error[name]: undefined name 'totl' (did you mean 'total'?)
+  --> cases/err_undefined.wk:2:9
+    2 | println(totl + 1);
+      |         ^
+exit=1
