@@ -3151,20 +3151,37 @@ static int path_under(const char *path, const char *prefix) {
     return path[n] == 0 || path[n] == '/' || path[n] == '\\' || (n && (prefix[n - 1] == '/' || prefix[n - 1] == '\\'));
 }
 
+/* is real (a resolved path) inside one of the allowed directories? Directories are compared both as
+   given and resolved, so symlinked prefixes match (macOS: /var and /tmp live under /private) */
+static int under_any(const char *real, char **list, int n) {
+    int i;
+    for (i = 0; i < n; i++) {
+        char *rp;
+        int ok;
+        if (path_under(real, list[i])) return 1;
+        rp = plat_realpath(list[i]);
+        ok = rp && path_under(real, rp);
+        free(rp);
+        if (ok) return 1;
+    }
+    return 0;
+}
+
 int policy_path(Ctx *T, const char *path, int write) {
     Policy *p = T->I->policy;
     char *real;
     int i, ok = 0;
     char **list;
     int nlist;
+    (void)i;
     if (!p || !p->sandbox) return 0;
     if (write && p->allow_write && !p->nwrite) return 0;
     if (!write && (p->allow_read || p->allow_write) && !p->nread && !p->nwrite) return 0;
     list = write ? p->write_paths : p->read_paths;
     nlist = write ? p->nwrite : p->nread;
     real = plat_realpath(path);
-    for (i = 0; i < nlist; i++) if (path_under(real, list[i])) { ok = 1; break; }
-    if (!ok && !write) for (i = 0; i < p->nwrite; i++) if (path_under(real, p->write_paths[i])) { ok = 1; break; }
+    ok = under_any(real, list, nlist);
+    if (!ok && !write) ok = under_any(real, p->write_paths, p->nwrite);
     if (!ok) rt_error_kind(T, "permission", "%s access to '%s' is denied by the sandbox; allow it with --allow-%s=%s",
                            write ? "write" : "read", real, write ? "write" : "read", real);
     free(real);
