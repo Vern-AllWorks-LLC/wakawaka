@@ -37,7 +37,8 @@ public struct WakaResult {
     /// The raw JSON returned by libwaka.
     public let json: String
 
-    init(json: String) {
+    /// Parses a result JSON string as returned by libwaka (useful for results stored or sent elsewhere).
+    public init(json: String) {
         self.json = json
         let o = (try? JSONSerialization.jsonObject(with: Data(json.utf8), options: [.fragmentsAllowed])) as? [String: Any] ?? [:]
         ok = o["ok"] as? Bool ?? false
