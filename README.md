@@ -782,6 +782,10 @@ waka_free(vm);
 
 The whole API is documented in [`src/libwaka.h`](src/libwaka.h): `waka_new`, `waka_eval`, `waka_reset`, `waka_check`, `waka_format`, `waka_interrupt`, `waka_register_function`, `waka_set_output_handler`, `waka_set_http_handler`. Build the Apple packages with `scripts/build-apple.sh` (macOS with Xcode) and the AAR with `scripts/build-android-lib.sh` (Android NDK + JDK).
 
+### Sample apps
+
+[`examples/apps`](examples/apps) has **Waka Playground**, a sample app for iOS (SwiftUI + `WakaKit`) and Android (Jetpack Compose + the AAR). It has a code editor with eight examples, Run and Stop buttons, live output and a settings screen. It shows host functions (`device()`, `documentsDir()`, `secret()`), files in the app's own folder, a sandbox refusal, HTTP through the platform's networking, and an `ai.agent` headlines agent. Both apps have unit and UI tests that run in CI on a simulator and an emulator.
+
 ## Building for macOS, Linux & Windows
 
 WakaWaka is written in portable C99 with no third-party dependencies: the interpreter, garbage collector, regex engine, YAML/JSON/CSV parsers, hashing, tensors and ML models are all part of the source tree. Optional integrations are loaded at runtime only when used: `libsqlite3` for `sql`, `libcurl` (or the `curl` command) for HTTPS, `libpython3` for Python interop, OpenCL for `gpu`, and `node`/`java`/`swift` executables for those bridges.

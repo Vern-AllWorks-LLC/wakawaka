@@ -11,7 +11,7 @@
 #include <setjmp.h>
 #include "plat.h"
 
-#define WAKA_VERSION "2.2.0"
+#define WAKA_VERSION "2.2.1"
 
 struct SB;
 
