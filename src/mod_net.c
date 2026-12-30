@@ -630,9 +630,9 @@ static const NativeType AIRESP_T = { "AiResponse", ai_resp_getattr, NULL, ai_res
 
 static const char *ai_base_url(void) { const char *b = getenv("ANTHROPIC_BASE_URL"); return b && *b ? b : "https://api.anthropic.com"; }
 
-static Value ai_headers(Ctx *T, int fallback) {
+static Value ai_headers(Ctx *T, int fallback, const char *key_override) {
     Value h = map_new();
-    char *key = plat_getenv_dup("ANTHROPIC_API_KEY"), *tok = NULL;
+    char *key = key_override ? wk_strdup(key_override) : plat_getenv_dup("ANTHROPIC_API_KEY"), *tok = NULL;
     map_set_c(h, "content-type", str_c("application/json"));
     map_set_c(h, "anthropic-version", str_c(AI_API_VERSION));
     if (fallback) map_set_c(h, "anthropic-beta", str_c("server-side-fallback-2026-07-01"));
@@ -703,17 +703,18 @@ static Value ai_make_resp(Ctx *T, Value j) {
     }
 }
 
+static const char *g_key_override, *g_base_override;
 static Value ai_post(Ctx *T, Value body, int fallback) {
     SB b, url;
     Value hdr, resp, d, st, j;
     if (policy_check(T, "net", "api.anthropic.com") < 0) return NONEV;
-    hdr = ai_headers(T, fallback);
+    hdr = ai_headers(T, fallback, g_key_override);
     CHECK(T);
     sb_init(&b);
     json_write(T, body, &b, -1, 0, 0);
     CHECK(T);
     sb_init(&url);
-    sb_puts(&url, ai_base_url());
+    sb_puts(&url, g_base_override ? g_base_override : ai_base_url());
     sb_puts(&url, "/v1/messages");
     resp = http_request(T, "POST", url.buf, hdr, b.buf, b.len, 600);
     sb_free(&b);
@@ -737,9 +738,10 @@ static Value ai_post(Ctx *T, Value body, int fallback) {
     return j;
 }
 
+static const char *g_model_override;
 static Value ai_base_body(Ctx *T, Args *a, Value messages) {
     Value body = map_new(), v;
-    const char *model = arg_str(T, a, 99, "model", AI_DEFAULT_MODEL);
+    const char *model = g_model_override ? g_model_override : arg_str(T, a, 99, "model", AI_DEFAULT_MODEL);
     map_set_c(body, "model", str_c(model));
     map_set_c(body, "max_tokens", v_int(arg_int(T, a, 99, "max_tokens", arg_int(T, a, 99, "maxTokens", 16000))));
     map_set_c(body, "messages", messages);
@@ -781,33 +783,376 @@ static Value ai_finish(Ctx *T, Value j) {
     return r;
 }
 
+
+/* ═══════════════════════════ other providers (OpenAI-compatible) ══════ */
+typedef struct Prov { const char *name; const char *base; const char *env1, *env2; const char *model; } Prov;
+static const Prov PROVS[] = {
+    { "anthropic", NULL, "ANTHROPIC_API_KEY", NULL, AI_DEFAULT_MODEL },
+    { "openai", "https://api.openai.com/v1", "OPENAI_API_KEY", NULL, NULL },
+    { "xai", "https://api.x.ai/v1", "XAI_API_KEY", NULL, "grok-4.7" },
+    { "deepseek", "https://api.deepseek.com", "DEEPSEEK_API_KEY", NULL, "deepseek-v4-pro" },
+    { "moonshot", "https://api.moonshot.ai/v1", "MOONSHOT_API_KEY", NULL, "kimi-k3" },
+    { "glm", "https://api.z.ai/api/paas/v4", "ZAI_API_KEY", "ZHIPUAI_API_KEY", "glm-5.4" },
+    { "openrouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", NULL, NULL },
+    { "openai-compatible", NULL, "OPENAI_API_KEY", NULL, NULL },
+    { NULL, NULL, NULL, NULL, NULL }
+};
+static Value ai_cfg;   /* ai.configure() settings (rooted map) */
+
+static Value cfg_get(const char *k) { return ai_cfg.t == T_MAP ? map_get_c(ai_cfg, k) : v_none(); }
+
+typedef struct ProvSel { const Prov *p; char *model, *key, *base; } ProvSel;
+
+static int resolve_provider(Ctx *T, Args *a, ProvSel *ps) {
+    Value v = kwarg(a, "provider");
+    const char *name = NULL;
+    char *envp = plat_getenv_dup("WAKA_AI_PROVIDER");
+    int i;
+    memset(ps, 0, sizeof *ps);
+    if (v.t == T_STR) name = AS_STR(v)->data;
+    else if (cfg_get("provider").t == T_STR) name = cstr(cfg_get("provider"));
+    else if (envp && *envp) name = envp;
+    else name = "anthropic";
+    if (!strcmp(name, "claude")) name = "anthropic";
+    else if (!strcmp(name, "grok")) name = "xai";
+    else if (!strcmp(name, "zai") || !strcmp(name, "zhipu") || !strcmp(name, "zhipuai")) name = "glm";
+    else if (!strcmp(name, "kimi")) name = "moonshot";
+    for (i = 0; PROVS[i].name; i++) if (!strcmp(PROVS[i].name, name)) ps->p = &PROVS[i];
+    if (!ps->p) {
+        rt_error_kind(T, "value", "ai: unknown provider '%s' (anthropic, openai, xai, deepseek, moonshot, glm, openrouter, openai-compatible)", name);
+        free(envp);
+        return -1;
+    }
+    free(envp);
+    /* model */
+    v = kwarg(a, "model");
+    if (v.t == T_STR) ps->model = wk_strdup(AS_STR(v)->data);
+    else if (cfg_get("model").t == T_STR) ps->model = wk_strdup(cstr(cfg_get("model")));
+    else if (ps->p->model) ps->model = wk_strdup(ps->p->model);
+    /* key */
+    v = kwarg(a, "api_key");
+    if (v.t == T_STR) ps->key = wk_strdup(AS_STR(v)->data);
+    else if (cfg_get("api_key").t == T_STR) ps->key = wk_strdup(cstr(cfg_get("api_key")));
+    else {
+        if (ps->p->env1) ps->key = plat_getenv_dup(ps->p->env1);
+        if ((!ps->key || !*ps->key) && ps->p->env2) { free(ps->key); ps->key = plat_getenv_dup(ps->p->env2); }
+        if (ps->key && !*ps->key) { free(ps->key); ps->key = NULL; }
+    }
+    /* base url */
+    v = kwarg(a, "base_url");
+    if (v.t == T_STR) ps->base = wk_strdup(AS_STR(v)->data);
+    else if (cfg_get("base_url").t == T_STR) ps->base = wk_strdup(cstr(cfg_get("base_url")));
+    else if (ps->p->base) ps->base = wk_strdup(ps->p->base);
+    if (strcmp(ps->p->name, "anthropic")) {
+        if (!ps->model) { rt_error_kind(T, "value", "ai: provider '%s' needs a model (pass model: \"...\")", ps->p->name); return -1; }
+        if (!ps->base) { rt_error_kind(T, "value", "ai: provider '%s' needs base_url:", ps->p->name); return -1; }
+        if (!ps->key) {
+            rt_error_kind(T, "permission", "ai: no API key for provider '%s'; set %s%s%s or pass api_key:", ps->p->name,
+                          ps->p->env1, ps->p->env2 ? " or " : "", ps->p->env2 ? ps->p->env2 : "");
+            return -1;
+        }
+    }
+    return 0;
+}
+static void provsel_free(ProvSel *ps) { free(ps->model); free(ps->key); free(ps->base); }
+
+static Value oa_post(Ctx *T, ProvSel *ps, Value body) {
+    SB b, url;
+    Value hdr = map_new(), resp, d, st, j;
+    if (policy_check(T, "net", ps->base) < 0) return NONEV;
+    map_set_c(hdr, "content-type", str_c("application/json"));
+    map_set_c(hdr, "authorization", str_fmt("Bearer %s", ps->key));
+    if (!strcmp(ps->p->name, "openrouter")) map_set_c(hdr, "x-title", str_c("WakaWaka"));
+    sb_init(&b);
+    json_write(T, body, &b, -1, 0, 0);
+    CHECK(T);
+    sb_init(&url);
+    sb_puts(&url, ps->base);
+    while (url.len && url.buf[url.len - 1] == '/') url.buf[--url.len] = 0;
+    sb_puts(&url, "/chat/completions");
+    resp = http_request(T, "POST", url.buf, hdr, b.buf, b.len, 600);
+    sb_free(&b);
+    sb_free(&url);
+    CHECK(T);
+    d = AS_NATIVE(resp)->data;
+    st = map_get_c(d, "status");
+    j = map_get_c(d, "body");
+    if (st.u.i < 200 || st.u.i >= 300) {
+        Value parsed = json_parse(T, AS_STR(j)->data, (size_t)AS_STR(j)->len);
+        const char *msg = AS_STR(j)->data;
+        if (!T->sig && parsed.t == T_MAP) {
+            Value e = map_get_c(parsed, "error");
+            if (e.t == T_MAP) msg = cstr(map_get_c(e, "message"));
+            else if (e.t == T_STR) msg = AS_STR(e)->data;
+        }
+        T->sig = SIG_NONE;
+        return rt_error_kind(T, "io", "%s API error (HTTP %lld): %.500s", ps->p->name, (long long)st.u.i, msg);
+    }
+    j = json_parse(T, AS_STR(j)->data, (size_t)AS_STR(j)->len);
+    CHECK(T);
+    if (map_get_c(j, "choices").t != T_LIST || AS_LIST(map_get_c(j, "choices"))->len == 0) {
+        Value e = map_get_c(j, "error");
+        return rt_error_kind(T, "io", "%s API returned no choices%s%s", ps->p->name, e.t == T_MAP ? ": " : "", e.t == T_MAP ? cstr(map_get_c(e, "message")) : "");
+    }
+    return j;
+}
+
+static Value oa_message(Value j) { return map_get_c(AS_LIST(map_get_c(j, "choices"))->items[0], "message"); }
+
+/* normalise an OpenAI-style completion into the same response shape as Claude's */
+static Value oa_make_resp(Ctx *T, Value j) {
+    Value d = map_new(), msg = oa_message(j), ch = AS_LIST(map_get_c(j, "choices"))->items[0];
+    Value fr = map_get_c(ch, "finish_reason"), usage = map_get_c(j, "usage"), nu = map_new(), calls = list_new(2), tc, content;
+    const char *f = fr.t == T_STR ? AS_STR(fr)->data : "";
+    const char *sr = !strcmp(f, "stop") ? "end_turn" : !strcmp(f, "tool_calls") ? "tool_use" : !strcmp(f, "length") ? "max_tokens" :
+                     !strcmp(f, "content_filter") ? "refusal" : f;
+    content = map_get_c(msg, "content");
+    map_set_c(d, "text", content.t == T_STR ? content : str_c(""));
+    map_set_c(d, "stop_reason", str_c(sr));
+    map_set_c(d, "stopReason", str_c(sr));
+    map_set_c(d, "model", map_get_c(j, "model"));
+    map_set_c(d, "id", map_get_c(j, "id"));
+    if (usage.t == T_MAP) {
+        map_set_c(nu, "input_tokens", map_get_c(usage, "prompt_tokens"));
+        map_set_c(nu, "output_tokens", map_get_c(usage, "completion_tokens"));
+    }
+    map_set_c(d, "usage", nu);
+    tc = map_get_c(msg, "tool_calls");
+    if (tc.t == T_LIST) {
+        int64_t i;
+        for (i = 0; i < AS_LIST(tc)->len; i++) {
+            Value c = AS_LIST(tc)->items[i], fn = map_get_c(c, "function"), u = map_new(), args = map_get_c(fn, "arguments"), in;
+            map_set_c(u, "type", str_c("tool_use"));
+            map_set_c(u, "id", map_get_c(c, "id"));
+            map_set_c(u, "name", map_get_c(fn, "name"));
+            in = args.t == T_STR ? json_parse(T, AS_STR(args)->data, (size_t)AS_STR(args)->len) : args;
+            if (T->sig) { T->sig = SIG_NONE; in = v_none(); map_set_c(u, "invalid_arguments", args); }
+            map_set_c(u, "input", in);
+            list_push(calls, u);
+        }
+    }
+    map_set_c(d, "toolCalls", calls);
+    map_set_c(d, "content", content);
+    map_set_c(d, "raw", j);
+    map_set_c(d, "refused", v_bool(!strcmp(sr, "refusal")));
+    map_set_c(d, "provider", str_c(""));
+    {
+        Value r = native_new(&AIRESP_T, NULL);
+        AS_NATIVE(r)->data = d;
+        return r;
+    }
+}
+
+static Value oa_body(Ctx *T, Args *a, ProvSel *ps, Value msgs) {
+    Value body = map_new(), v, out = list_new(AS_LIST(msgs)->len + 1);
+    int64_t i, mt = arg_int(T, a, 99, "max_tokens", arg_int(T, a, 99, "maxTokens", 8000));
+    v = kwarg(a, "system");
+    if (v.t == T_STR) { Value sm = map_new(); map_set_c(sm, "role", str_c("system")); map_set_c(sm, "content", v); list_push(out, sm); }
+    for (i = 0; i < AS_LIST(msgs)->len; i++) list_push(out, AS_LIST(msgs)->items[i]);
+    map_set_c(body, "model", str_c(ps->model));
+    map_set_c(body, "messages", out);
+    map_set_c(body, !strcmp(ps->p->name, "openai") ? "max_completion_tokens" : "max_tokens", v_int(mt));
+    v = kwarg(a, "temperature");
+    if (IS_NUM(v)) map_set_c(body, "temperature", v);
+    return body;
+}
+
+static Value oa_simple(Ctx *T, Args *a, ProvSel *ps, Value msgs, Value schema) {
+    Value body, j;
+    if (schema.t == T_MAP) {
+        SB sb;
+        Value sm = map_new(), m2 = list_new(AS_LIST(msgs)->len + 1);
+        int64_t i;
+        sb_init(&sb);
+        sb_puts(&sb, "Respond with only a JSON value (no prose, no code fences) that matches this JSON schema:\n");
+        json_write(T, schema, &sb, -1, 0, 0);
+        map_set_c(sm, "role", str_c("system"));
+        map_set_c(sm, "content", str_from_sb(&sb));
+        list_push(m2, sm);
+        for (i = 0; i < AS_LIST(msgs)->len; i++) list_push(m2, AS_LIST(msgs)->items[i]);
+        msgs = m2;
+    }
+    body = oa_body(T, a, ps, msgs);
+    CHECK(T);
+    if (schema.t == T_MAP && strcmp(ps->p->name, "openrouter")) {
+        Value rf = map_new();
+        map_set_c(rf, "type", str_c("json_object"));
+        map_set_c(body, "response_format", rf);
+    }
+    j = oa_post(T, ps, body);
+    CHECK(T);
+    return oa_make_resp(T, j);
+}
+
+/* pull a JSON value out of model text (tolerates ```json fences and surrounding prose) */
+static Value json_from_text(Ctx *T, Value text) {
+    const char *s = AS_STR(text)->data, *a, *b, *ob = strchr(s, '{'), *ab = strchr(s, '[');
+    Value r = json_parse(T, s, (size_t)AS_STR(text)->len);
+    if (!T->sig) return r;
+    T->sig = SIG_NONE;
+    a = (ob && (!ab || ob < ab)) ? ob : ab;
+    b = a ? strrchr(s, *a == '{' ? '}' : ']') : NULL;
+    if (a && b && b > a) {
+        r = json_parse(T, a, (size_t)(b - a + 1));
+        if (!T->sig) return r;
+        T->sig = SIG_NONE;
+    }
+    return rt_error_kind(T, "value", "ai.json: the model did not return valid JSON: %.200s", s);
+}
+
+static Value build_tools(Ctx *T, Value tools, Value fns);
+static Value call_tool(Ctx *T, Value fn, Value input, int *is_error);
+
+static Value oa_agent(Ctx *T, Args *a, ProvSel *ps) {
+    Value prompt = argn(a, 0, "prompt"), toolsv = kwarg(a, "tools"), fns = map_new(), tools, oatools, msgs, last = v_none(), steps = list_new(4);
+    Value on_step = kwarg(a, "onStep");
+    int64_t max_turns = arg_int(T, a, 99, "max_turns", arg_int(T, a, 99, "maxTurns", 20)), turn, i;
+    if (toolsv.t != T_LIST) toolsv = list_new(0);
+    tools = build_tools(T, toolsv, fns);
+    CHECK(T);
+    oatools = list_new(AS_LIST(tools)->len);
+    for (i = 0; i < AS_LIST(tools)->len; i++) {
+        Value t = AS_LIST(tools)->items[i], w = map_new(), f = map_new();
+        map_set_c(f, "name", map_get_c(t, "name"));
+        map_set_c(f, "description", map_get_c(t, "description"));
+        map_set_c(f, "parameters", map_get_c(t, "input_schema"));
+        map_set_c(w, "type", str_c("function"));
+        map_set_c(w, "function", f);
+        list_push(oatools, w);
+    }
+    msgs = list_new(4);
+    if (prompt.t == T_LIST) { for (i = 0; i < AS_LIST(prompt)->len; i++) list_push(msgs, AS_LIST(prompt)->items[i]); }
+    else list_push(msgs, user_msg(to_str(T, prompt)));
+    for (turn = 0; turn < max_turns; turn++) {
+        Value body = oa_body(T, a, ps, msgs), j, msg, tc;
+        CHECK(T);
+        if (AS_LIST(oatools)->len) map_set_c(body, "tools", oatools);
+        j = oa_post(T, ps, body);
+        CHECK(T);
+        last = j;
+        msg = oa_message(j);
+        /* echo the assistant message back unchanged (providers with reasoning need their fields kept) */
+        list_push(msgs, msg);
+        tc = map_get_c(msg, "tool_calls");
+        if (tc.t != T_LIST || AS_LIST(tc)->len == 0) break;
+        for (i = 0; i < AS_LIST(tc)->len; i++) {
+            Value c = AS_LIST(tc)->items[i], f = map_get_c(c, "function"), name = map_get_c(f, "name"), args = map_get_c(f, "arguments");
+            Value input, fn, res, tr, step;
+            int is_err = 0;
+            input = args.t == T_STR ? json_parse(T, AS_STR(args)->data, (size_t)AS_STR(args)->len) : args;
+            if (T->sig) { T->sig = SIG_NONE; input = v_none(); res = str_c("error: tool arguments were not valid JSON"); is_err = 1; }
+            else if (map_get(NULL, fns, name, &fn)) res = call_tool(T, fn, input, &is_err);
+            else { res = str_fmt("error: unknown tool %s", cstr(name)); is_err = 1; }
+            CHECK(T);
+            tr = map_new();
+            map_set_c(tr, "role", str_c("tool"));
+            map_set_c(tr, "tool_call_id", map_get_c(c, "id"));
+            map_set_c(tr, "content", res);
+            list_push(msgs, tr);
+            step = map_new();
+            map_set_c(step, "tool", name);
+            map_set_c(step, "input", input);
+            map_set_c(step, "output", res);
+            map_set_c(step, "error", v_bool(is_err));
+            list_push(steps, step);
+            if (on_step.t == T_FUNC || on_step.t == T_BUILTIN) { call1(T, on_step, step); CHECK(T); }
+        }
+    }
+    if (last.t == T_NONE) return NONEV;
+    {
+        Value r = oa_make_resp(T, last);
+        map_set_c(AS_NATIVE(r)->data, "messages", msgs);
+        map_set_c(AS_NATIVE(r)->data, "steps", steps);
+        map_set_c(AS_NATIVE(r)->data, "turns", v_int(turn + 1));
+        return r;
+    }
+}
+
+/* run fn with the selected provider; returns 1 when handled by an OpenAI-compatible provider */
+static int with_provider(Ctx *T, Args *a, ProvSel *ps) {
+    if (resolve_provider(T, a, ps) < 0) return -1;
+    if (!strcmp(ps->p->name, "anthropic")) {
+        g_key_override = ps->key && kwarg(a, "api_key").t == T_STR ? ps->key : (cfg_get("api_key").t == T_STR ? ps->key : NULL);
+        g_base_override = ps->base;
+        g_model_override = ps->model;
+        return 0;
+    }
+    return 1;
+}
+static void provider_done(ProvSel *ps) { g_key_override = g_base_override = g_model_override = NULL; provsel_free(ps); }
+static Value tag_provider(Value r, ProvSel *ps) {
+    if (r.t == T_NATIVE) map_set_c(AS_NATIVE(r)->data, "provider", str_c(ps->p->name));
+    return r;
+}
+
+FN(ai_configure) {
+    int i;
+    (void)self;
+    if (ai_cfg.t != T_MAP) { ai_cfg = map_new(); gc_add_root(&ai_cfg, sizeof ai_cfg); }
+    for (i = 0; i < a->nkw; i++) map_set(T, ai_cfg, a->kwn[i]->str, a->kwv[i]);
+    {
+        Value out = map_new(), k, v;
+        int64_t pos = 0;
+        while (map_iter(ai_cfg, &pos, &k, &v)) if (!str_eq_c(k, "api_key")) map_set(T, out, k, v);
+        return out;
+    }
+}
+FN(ai_providers) {
+    Value l = list_new(8);
+    int i;
+    (void)T; (void)self; (void)a;
+    for (i = 0; PROVS[i].name; i++) {
+        Value m = map_new();
+        map_set_c(m, "name", str_c(PROVS[i].name));
+        map_set_c(m, "base_url", PROVS[i].base ? str_c(PROVS[i].base) : v_none());
+        map_set_c(m, "env", str_c(PROVS[i].env1));
+        map_set_c(m, "default_model", PROVS[i].model ? str_c(PROVS[i].model) : v_none());
+        list_push(l, m);
+    }
+    return l;
+}
+
 FN(ai_complete) {
-    Value prompt = argn(a, 0, "prompt"), msgs, body, j;
+    Value prompt = argn(a, 0, "prompt"), msgs, body, j, r;
+    ProvSel ps;
+    int h;
     (void)self;
     msgs = list_new(1);
     list_push(msgs, user_msg(to_str(T, prompt)));
+    h = with_provider(T, a, &ps);
+    if (h < 0) return NONEV;
+    if (h == 1) { r = oa_simple(T, a, &ps, msgs, kwarg(a, "schema")); r = T->sig ? NONEV : tag_provider(r, &ps); provider_done(&ps); return r; }
     body = ai_base_body(T, a, msgs);
-    CHECK(T);
+    if (T->sig) { provider_done(&ps); return NONEV; }
     j = ai_post(T, body, map_get_c(body, "fallbacks").t != T_NONE);
-    CHECK(T);
-    return ai_finish(T, j);
+    if (T->sig) { provider_done(&ps); return NONEV; }
+    r = tag_provider(ai_finish(T, j), &ps);
+    provider_done(&ps);
+    return r;
 }
 FN(ai_chat) {
-    Value msgs = argn(a, 0, "messages"), body, j;
+    Value msgs = argn(a, 0, "messages"), body, j, r;
+    ProvSel ps;
+    int h;
     (void)self;
     if (msgs.t != T_LIST) return rt_error_kind(T, "type", "ai.chat expects a list of {role, content} maps");
+    h = with_provider(T, a, &ps);
+    if (h < 0) return NONEV;
+    if (h == 1) { r = oa_simple(T, a, &ps, msgs, v_none()); r = T->sig ? NONEV : tag_provider(r, &ps); provider_done(&ps); return r; }
     body = ai_base_body(T, a, msgs);
-    CHECK(T);
+    if (T->sig) { provider_done(&ps); return NONEV; }
     j = ai_post(T, body, map_get_c(body, "fallbacks").t != T_NONE);
-    CHECK(T);
-    return ai_finish(T, j);
+    if (T->sig) { provider_done(&ps); return NONEV; }
+    r = tag_provider(ai_finish(T, j), &ps);
+    provider_done(&ps);
+    return r;
 }
 FN(ai_json) {
     /* ai.json(prompt, schema: {...}) -> parsed value (structured output) */
     Value r = ai_complete(T, self, a), text;
     CHECK(T);
     text = map_get_c(AS_NATIVE(r)->data, "text");
-    return json_parse(T, AS_STR(text)->data, (size_t)AS_STR(text)->len);
+    return json_from_text(T, text);
 }
 
 /* JSON schema type for a parameter annotation */
@@ -918,11 +1263,22 @@ static Value call_tool(Ctx *T, Value fn, Value input, int *is_error) {
     }
 }
 
+static Value claude_agent(Ctx *T, Args *a);
 FN(ai_agent) {
+    ProvSel ps;
+    int h = with_provider(T, a, &ps);
+    Value r;
+    (void)self;
+    if (h < 0) return NONEV;
+    r = h == 1 ? oa_agent(T, a, &ps) : claude_agent(T, a);
+    if (!T->sig) r = tag_provider(r, &ps);
+    provider_done(&ps);
+    return T->sig ? NONEV : r;
+}
+static Value claude_agent(Ctx *T, Args *a) {
     Value prompt = argn(a, 0, "prompt"), toolsv = kwarg(a, "tools"), fns = map_new(), tools, msgs, body, last = v_none(), steps = list_new(4);
     int64_t max_turns = arg_int(T, a, 99, "max_turns", arg_int(T, a, 99, "maxTurns", 20)), turn;
     Value on_step = kwarg(a, "onStep");
-    (void)self;
     CHECK(T);
     if (toolsv.t != T_LIST) toolsv = list_new(0);
     tools = build_tools(T, toolsv, fns);
@@ -1001,5 +1357,6 @@ void mod_net_install(Interp *I) {
     module_add(ai, "DEFAULT_MODEL", str_c(AI_DEFAULT_MODEL));
     module_fn(ai, "complete", ai_complete); module_fn(ai, "ask", ai_complete); module_fn(ai, "chat", ai_chat);
     module_fn(ai, "json", ai_json); module_fn(ai, "agent", ai_agent); module_fn(ai, "available", ai_available);
+    module_fn(ai, "configure", ai_configure); module_fn(ai, "providers", ai_providers);
     env_define(I->builtins, ai->name, v_obj(T_MODULE, ai), 0);
 }

@@ -1,0 +1,37 @@
+// Exercise the ai module against any provider.
+// Run: waka run examples/ai_providers.wk <provider> [model]   e.g. deepseek, xai, moonshot, openrouter mistralai/mistral-5-flash
+// Needs that provider's key variable (waka doc ai); under --sandbox add --allow-net.
+
+let args = os.args();
+let provider = args[0];
+let model = args.get(1);
+
+
+ai.configure(provider: provider, model: model);
+
+let r = ai.complete("Reply with exactly the word: pong", max_tokens: 2000);
+println(f"complete: text={r.text.trim()!r} stop={r.stop_reason} model={r.model} provider={r.provider} usage={r.usage}");
+
+let c = ai.chat([
+    {"role": "user", "content": "My name is Ada."},
+    {"role": "assistant", "content": "Nice to meet you, Ada."},
+    {"role": "user", "content": "What is my name? Answer with one word."},
+], system: "You are terse.", max_tokens: 2000);
+println(f"chat: {c.text.trim()!r}");
+
+let p = ai.json("Extract the person: Ana is 34 and lives in Lisbon.", max_tokens: 2000, schema: {
+    "type": "object",
+    "properties": {"name": {"type": "string"}, "age": {"type": "integer"}, "city": {"type": "string"}},
+    "required": ["name", "age", "city"], "additionalProperties": false,
+});
+println(f"json: {p} ok={p.name == "Ana" && p.age == 34}");
+
+fn weather(city: str) -> str {
+    return match city { "Paris" => "rain, 12C", "Lisbon" => "sunny, 24C", _ => "unknown" };
+}
+fn add(a: int, b: int) -> int { return a + b; }
+let ag = ai.agent("Use the tools to get the weather in Paris and in Lisbon, and to compute 1234 + 4321. Then answer in one short sentence.",
+                  tools: [weather, add], max_tokens: 4000, max_turns: 6);
+println(f"agent: turns={ag.turns} stop={ag.stop_reason} tools={ag.steps.map(|s| f"{s.tool}({s.input})={s.output}")}");
+println(f"agent answer: {ag.text.trim()!r}");
+println(f"agent ok={"5555" in ag.text && ag.steps.len() >= 3}");

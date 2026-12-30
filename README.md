@@ -609,6 +609,24 @@ let person = ai.json("Extract: Ana is 34 and lives in Lisbon", schema: {
 
 The default model is `claude-opus-5-5` (override with `model:`); `effort:`, `system:` and `max_tokens:` are passed through. Credentials come from `ant auth login` (browser sign-in), `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`. Requests need network access (`--allow-net` under the sandbox).
 
+The same four functions work with other providers through their OpenAI-compatible chat APIs. Select one per call with `provider:` or once with `ai.configure(provider:, model:, api_key:, base_url:)` or `WAKA_AI_PROVIDER`; responses have the same shape (`text`, `stop_reason`, `usage`, `steps`), and `ai.agent` runs the same tool loop.
+
+| `provider:` | Key variable | Default model |
+|---|---|---|
+| `anthropic` (default) | `ANTHROPIC_API_KEY` / `ant auth login` | `claude-opus-5-5` |
+| `xai` | `XAI_API_KEY` | `grok-4.7` |
+| `deepseek` | `DEEPSEEK_API_KEY` | `deepseek-v4-pro` |
+| `moonshot` | `MOONSHOT_API_KEY` | `kimi-k3` |
+| `glm` (Z.ai) | `ZAI_API_KEY` or `ZHIPUAI_API_KEY` | `glm-5.4` (China endpoint: `base_url: "https://open.bigmodel.cn/api/paas/v4"`) |
+| `openrouter` | `OPENROUTER_API_KEY` | none: pass `model:` |
+| `openai` / `openai-compatible` | `OPENAI_API_KEY` | pass `model:` (and `base_url:` for compatible servers) |
+
+```
+ai.configure(provider: "deepseek");
+let r = ai.agent("What's the weather in Lisbon?", tools: [weather]);
+let k = ai.complete("Hi", provider: "openrouter", model: "mistralai/mistral-5-flash");
+```
+
 ### Machine-readable results
 
 Every command an agent uses has a JSON mode:
