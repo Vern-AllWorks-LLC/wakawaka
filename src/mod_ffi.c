@@ -1082,6 +1082,19 @@ FN(node_eval) {
     return out;
 }
 
+FN(node_call) {
+    Value m = A0, fn;
+    Args b = *a;
+    (void)self;
+    if (policy_check(T, "ffi", "node") < 0) return NONEV;
+    if (m.t == T_STR) { m = js_import(T, AS_STR(m)->data); CHECK(T); }
+    fn = get_attr(T, m, sym_c(arg_str(T, a, 1, "method", "")));
+    CHECK(T);
+    b.argc = a->argc > 2 ? a->argc - 2 : 0;
+    b.argv = a->argv + 2;
+    return call_value(T, fn, &b);
+}
+
 void mod_ffi_install(Interp *I) {
     Module *p = module_new("py"), *j = module_new("jvm"), *n = module_new("node");
     module_fn(p, "available", py_available); module_fn(p, "import", py_import_fn); module_fn(p, "eval", py_eval);
@@ -1089,6 +1102,6 @@ void mod_ffi_install(Interp *I) {
     env_define(I->builtins, p->name, v_obj(T_MODULE, p), 0);
     module_fn(j, "available", jvm_available); module_fn(j, "import", jvm_import); module_fn(j, "call", jvm_call);
     env_define(I->builtins, j->name, v_obj(T_MODULE, j), 0);
-    module_fn(n, "available", node_available); module_fn(n, "require", node_require); module_fn(n, "eval", node_eval);
+    module_fn(n, "available", node_available); module_fn(n, "require", node_require); module_fn(n, "eval", node_eval); module_fn(n, "call", node_call);
     env_define(I->builtins, n->name, v_obj(T_MODULE, n), 0);
 }

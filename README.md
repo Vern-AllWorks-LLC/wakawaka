@@ -627,6 +627,23 @@ let r = ai.agent("What's the weather in Lisbon?", tools: [weather]);
 let k = ai.complete("Hi", provider: "openrouter", model: "mistralai/mistral-5-flash");
 ```
 
+### Example: a browsing news agent
+
+[`examples/news_agent.wk`](examples/news_agent.wk) gives a model two tools written in WakaWaka: `search_web` (DuckDuckGo HTML search) and `fetch_page` (RSS feeds become headline lists, HTML pages become plain text). It then asks for the latest US headlines. The model decides what to search for and which outlets to open, and returns a deduplicated list with sources, dates and links:
+
+```
+$ waka run --sandbox --allow-net --allow-env examples/news_agent.wk
+News agent (anthropic) — browsing for the latest US headlines…
+
+  [fetch_page] {url: https://feeds.npr.org/1001/rss.xml} -> 2034 chars
+  [fetch_page] {url: https://rss.nytimes.com/services/xml/rss/nyt/US.xml} -> 2777 chars
+  [search_web] {query: US news today} -> 1027 chars
+  ...
+1. ... — The New York Times (Dec 29, 2026) — https://www.nytimes.com/...
+```
+
+Pass a provider name to use another model: `waka run examples/news_agent.wk deepseek`.
+
 ### Machine-readable results
 
 Every command an agent uses has a JSON mode:

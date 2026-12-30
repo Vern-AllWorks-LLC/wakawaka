@@ -172,7 +172,7 @@ footer a:hover { text-decoration: underline; }
 <aside class="sidebar" id="sidebar">
   <div class="sidebar-header">
     <h1>Wakawaka</h1>
-    <p>User Guide &mdash; v1.0.0 &mdash; March 2026</p>
+    <p>User Guide &mdash; v2.0.0 &mdash; December 2026</p>
   </div>
   <nav>
     <div class="nav-section">Getting Started</div>
@@ -204,6 +204,7 @@ footer a:hover { text-decoration: underline; }
     <div class="nav-section">Interop</div>
     <a href="#ffi">Foreign Modules (FFI)</a>
     <a href="#webserver">Web Server</a>
+    <a href="#ai-agents">AI &amp; Agents</a>
     <div class="nav-section">Reference</div>
     <a href="#ref-builtins">Builtin Functions</a>
     <a href="#ref-string">String Methods</a>
@@ -232,14 +233,15 @@ footer a:hover { text-decoration: underline; }
 <h2 id="introduction">1. Introduction</h2>
 
 <h3>What is Wakawaka?</h3>
-<p>Wakawaka is a modern, multi-paradigm programming language developed by <strong>OpenCan.ai</strong>. It combines the safety of Rust, the concurrency of Go, the expressiveness of Python, and the compile-time power of Zig into a single cohesive language. Wakawaka programs can be run interpreted or compiled to native binaries via C99 transpilation.</p>
+<p>Wakawaka is a modern, multi-paradigm programming language developed by <strong>OpenCan.ai</strong>. It combines the safety of Rust, the concurrency of Go, the expressiveness of Python, and the compile-time power of Zig into a single cohesive language. The toolchain is a single dependency-free executable written in portable C99 that runs on Linux, macOS and Windows. Programs run directly with <code>waka run</code> or are packaged as standalone native executables with <code>waka build</code>. Wakawaka is built to be used by AI agents as well as people: structured JSON results, a capability sandbox, an MCP server and a native <code>ai</code> module for agentic programs.</p>
 
 <div class="feature-grid">
   <div class="feature-card"><h5>Safe by Default</h5><p>Option types prevent null errors. Parameterized queries prevent SQL injection. Shell escaping prevents command injection.</p></div>
-  <div class="feature-card"><h5>Fast &amp; Compiled</h5><p>Transpiles to C99 and compiles with gcc/clang for native performance. Also runs interpreted for rapid development.</p></div>
+  <div class="feature-card"><h5>Fast &amp; Portable</h5><p>One C99 binary with no dependencies on Linux, macOS and Windows. <code>waka build</code> turns a program into a standalone executable without a C compiler.</p></div>
   <div class="feature-card"><h5>Expressive</h5><p>Pattern matching, closures, pipe operator, f-strings, operator overloading, generics, and more.</p></div>
   <div class="feature-card"><h5>Concurrent</h5><p>Goroutines, channels, actors, async/await, and defer for safe resource cleanup.</p></div>
-  <div class="feature-card"><h5>Integrated</h5><p>Built-in shell commands, SQL queries, Python interop, web server, and data science libraries.</p></div>
+  <div class="feature-card"><h5>Integrated</h5><p>Built-in shell commands, SQL queries, Python interop, web server, ML and data libraries, and AI agents (Claude, xAI, DeepSeek, Moonshot, GLM, OpenRouter).</p></div>
+  <div class="feature-card"><h5>Agent-Ready</h5><p><code>--json</code> results, a sandbox with resource limits, a JSON-lines REPL, an MCP server and built-in reference docs.</p></div>
   <div class="feature-card"><h5>Batteries Included</h5><p>Formatter, type checker, REPL, build system, and web server all ship with the toolchain.</p></div>
 </div>
 
@@ -250,59 +252,84 @@ footer a:hover { text-decoration: underline; }
   <li><strong>Gradual typing</strong> &mdash; Type inference everywhere, explicit annotations when you want them</li>
   <li><strong>Multi-paradigm</strong> &mdash; Supports OOP (classes, inheritance, interfaces), functional (closures, map/filter/reduce, pipes), and imperative styles</li>
   <li><strong>Pragmatism</strong> &mdash; Python interop for accessing thousands of existing libraries</li>
+  <li><strong>Machine-friendly</strong> &mdash; every command has structured output, precise diagnostics and predictable exit codes, so AI agents can write, run and fix Wakawaka code reliably</li>
 </ul>
 
 <!-- ============================================================ -->
 <h2 id="cli">2. CLI Toolchain</h2>
 
-<p>The <code>waka</code> command provides the full Wakawaka toolchain.</p>
+<p>The <code>waka</code> command provides the full Wakawaka toolchain in a single executable.</p>
 
 <h3><code>waka run &lt;file.wk&gt; [args...]</code> &mdash; Run a Program</h3>
-<p>Executes a Wakawaka program in interpreted mode.</p>
 <pre><code>waka run hello.wk
-waka run server.wk --port 8080
-waka run script.wk arg1 arg2     # args available via sys.argv</code></pre>
+waka run script.wk arg1 arg2     # args available via os.args()
+waka run - &lt; script.wk           # read the program from stdin
+waka hello.wk                    # shorthand for waka run</code></pre>
 
-<h3><code>waka build &lt;file.wk&gt; [-o output]</code> &mdash; Compile to Native Binary</h3>
-<p>Transpiles to C99 and compiles with gcc or clang. Produces a standalone executable.</p>
-<pre><code>waka build hello.wk              # produces ./hello
-waka build hello.wk -o myapp     # custom output name</code></pre>
+<h3><code>waka eval &lt;code&gt;</code> &mdash; Run a Snippet</h3>
+<p>Runs code and prints the value of a final expression.</p>
+<pre><code>waka eval '[1, 2, 3].map(|n| n * n)'      # [1, 4, 9]</code></pre>
+
+<h3><code>waka build &lt;file.wk&gt; [-o output]</code> &mdash; Standalone Executable</h3>
+<p>Copies the <code>waka</code> executable and embeds the program plus every <code>.wk</code> file it imports. The result runs on any machine with the same OS and architecture; no compiler, interpreter or extra files are needed.</p>
+<pre><code>waka build hello.wk              # produces ./hello (hello.exe on Windows)
+waka build hello.wk -o myapp     # custom output name
+./myapp a b                      # arguments go to the program</code></pre>
 <div class="callout">
-<strong>Requirements:</strong> A C compiler (gcc or clang) must be installed. On Linux/macOS, <code>-lm</code> and <code>-lpthread</code> are linked automatically.
+On macOS the program is stored in a reserved region of the binary (up to 1&nbsp;MB of source) and the output is ad-hoc signed with <code>codesign</code>.
 </div>
 
 <h3><code>waka serve [dir] [--port PORT] [--host HOST]</code> &mdash; Web Server</h3>
-<p>Starts the built-in web server. Serves static files and executes <code>.wk</code> files as dynamic pages.</p>
 <pre><code>waka serve                       # serve current dir on port 8080
 waka serve ./public --port 3000  # custom directory and port
-waka serve --host 0.0.0.0       # bind to all interfaces</code></pre>
+waka serve --host 0.0.0.0        # bind to all interfaces</code></pre>
 
-<h3><code>waka repl</code> &mdash; Interactive REPL</h3>
-<p>Start an interactive session. Type code, press Enter on a blank line to execute. Type <code>exit</code> or Ctrl+D to quit.</p>
+<h3><code>waka repl [--jsonl]</code> &mdash; Interactive REPL</h3>
+<p>Complete statements run immediately; an open brace continues onto the next line. <code>exit</code> or Ctrl+D quits. With <code>--jsonl</code> the REPL reads one JSON request per line and answers with one JSON result per line (see <a href="#ai-agents">AI &amp; Agents</a>).</p>
 <pre><code>wk&gt; let x = 42
-
 wk&gt; println(f"x = {x}")
 x = 42
-
 wk&gt; [1, 2, 3].map(|n| n * 2)
 =&gt; [2, 4, 6]</code></pre>
 
-<h3><code>waka fmt &lt;file.wk&gt; [--check]</code> &mdash; Format Source</h3>
-<p>Formats Wakawaka source code with consistent style (4-space indentation, K&amp;R braces).</p>
+<h3><code>waka fmt &lt;file.wk&gt;... [--check | --stdout]</code> &mdash; Format Source</h3>
+<p>Formats source with a consistent style (4-space indentation, K&amp;R braces). Comments and single blank lines are preserved; the formatter verifies that the result parses to the same program before writing it.</p>
 <pre><code>waka fmt messy.wk                # format in place
-waka fmt messy.wk --check        # check only (exit 1 if needs formatting)</code></pre>
+waka fmt messy.wk --check        # exit 1 if it needs formatting
+waka fmt messy.wk --stdout       # print instead of writing</code></pre>
 
-<h3><code>waka check &lt;file.wk&gt;</code> &mdash; Type Check</h3>
-<p>Parses and type-checks without executing. Useful for CI/pre-commit validation.</p>
-<pre><code>waka check mylib.wk              # prints "mylib.wk: OK" or error</code></pre>
+<h3><code>waka check &lt;file.wk&gt;...</code> &mdash; Static Checks</h3>
+<p>Checks a program without running it: syntax, undefined names (with suggestions), wrong argument counts, reassigned <code>let</code> bindings, <code>break</code> outside loops (errors), plus type mismatches against annotations, unused variables and unreachable code (warnings). Exit code 3 when errors are found.</p>
+<pre><code>waka check mylib.wk
+waka check --json mylib.wk       # machine-readable diagnostics</code></pre>
 
-<h3><code>waka version</code></h3>
-<pre><code>waka version                     # Wakawaka 1.0.0, Python 3.x</code></pre>
+<h3><code>waka doc [topic]</code>, <code>waka mcp</code>, <code>waka version</code></h3>
+<pre><code>waka doc                         # list topics; waka doc all prints the full reference
+waka doc stdlib                  # every builtin and module member in this build
+waka mcp                         # MCP server over stdio for AI agents
+waka version --json</code></pre>
 
-<h4>Global Flags</h4>
+<h4>Options for run / eval / repl</h4>
 <table>
-  <tr><th>Flag</th><th>Description</th></tr>
-  <tr><td><code>--traceback</code></td><td>Show full Python stack trace on errors (debugging)</td></tr>
+  <tr><th>Option</th><th>Description</th></tr>
+  <tr><td><code>--json</code></td><td>Print one JSON object: <code>ok</code>, <code>exit_code</code>, <code>stdout</code>, <code>stderr</code>, <code>error</code> (kind, message, file, line, col, source, stack), <code>duration_ms</code></td></tr>
+  <tr><td><code>--sandbox</code></td><td>Deny shell, network, FFI and environment access; files limited to the working and temp directories</td></tr>
+  <tr><td><code>--allow-shell</code> <code>--allow-net</code> <code>--allow-ffi</code> <code>--allow-env</code></td><td>Re-enable one capability under the sandbox</td></tr>
+  <tr><td><code>--allow-read[=PATH]</code> <code>--allow-write[=PATH]</code> <code>--allow-all</code></td><td>Widen file access</td></tr>
+  <tr><td><code>--timeout S</code> <code>--max-memory MB</code> <code>--max-output BYTES</code> <code>--max-steps N</code></td><td>Resource limits</td></tr>
+  <tr><td><code>--seed N</code></td><td>Deterministic <code>rand</code></td></tr>
+  <tr><td><code>--cwd DIR</code> <code>--no-color</code></td><td>Working directory; disable colour (also <code>NO_COLOR=1</code>)</td></tr>
+</table>
+
+<h4>Exit Codes</h4>
+<table>
+  <tr><th>Code</th><th>Meaning</th></tr>
+  <tr><td>0</td><td>Success</td></tr>
+  <tr><td>1</td><td>Runtime error or panic</td></tr>
+  <tr><td>2</td><td>Syntax error, usage error or missing file</td></tr>
+  <tr><td>3</td><td><code>waka check</code> found errors</td></tr>
+  <tr><td>124</td><td>Time limit exceeded</td></tr>
+  <tr><td>N</td><td><code>exit(N)</code> from the program</td></tr>
 </table>
 
 <!-- ============================================================ -->
@@ -1303,7 +1330,7 @@ let batches = pipeline.from(raw_samples)
 <!-- ============================================================ -->
 <h2 id="model-io">21. Model I/O</h2>
 
-<p>The <code>model</code> module handles saving and loading trained models in Wakawaka's native WKTM (Wakawaka Tensor Model) format, plus importing weights from GGUF (llama.cpp) and ONNX formats.</p>
+<p>The <code>model</code> module handles saving and loading trained models in Wakawaka's native WKTM (Wakawaka Tensor Model) format, plus importing weights from GGUF (llama.cpp) files (F32 and F16 tensors). ONNX inference is not built in; use <code>import python "onnxruntime"</code>.</p>
 
 <h3>Saving &amp; Loading</h3>
 <pre><code>// Save model weights
@@ -1337,11 +1364,7 @@ let llama = model.loadGGUF("llama-7b.gguf");
 for name in llama.keys() {
     let t = llama[name];
     println(f"{name}: shape={t.shape()}, size={t.size}");
-}
-
-// Load ONNX weights
-let onnx = model.loadONNX("resnet50.onnx");
-println(f"Loaded {onnx.keys().len()} tensors");</code></pre>
+}</code></pre>
 
 <!-- ============================================================ -->
 <h2 id="gpu">22. GPU Computing</h2>
@@ -1380,7 +1403,7 @@ let result = gpu.run(kernel);</code></pre>
 <!-- ============================================================ -->
 <h2 id="ffi">23. Foreign Modules (FFI)</h2>
 
-<p>Wakawaka can call into Python, Java, and Node.js at runtime via dynamic linking (<code>dlopen</code>). No build-time dependency &mdash; if the runtime is installed, it works. If not, the module gracefully reports unavailable. This approach carries <strong>zero licensing obligations</strong>.</p>
+<p>Wakawaka can call into Python, Java, Node.js and C libraries at runtime (Python is loaded from your installed <code>python3</code>, including its virtualenv packages). No build-time dependency &mdash; if the runtime is installed, it works. If not, the module gracefully reports unavailable. This approach carries <strong>zero licensing obligations</strong>.</p>
 
 <h3>Python</h3>
 <pre><code>if py.available() {
@@ -1411,15 +1434,12 @@ let result = gpu.run(kernel);</code></pre>
 }</code></pre>
 
 <h3>C / C++ Interop</h3>
-<p>Compiled Wakawaka transpiles to C99 and links against the Wakawaka runtime. You can extend it directly:</p>
-<pre><code>// 1. Write a C function using the WkVal ABI:
-//    WkVal my_func(WkVal *args, int argc, WkFunc *fn);
-//
-// 2. Register it in wk_runtime_init() or your own init function
-//
-// 3. Compile alongside your .wk program:
-//    gcc my_ext.c program.c runtime/waka_runtime.c -o program -lm</code></pre>
-<p>Since Wakawaka compiles to plain C, it interoperates with any C/C++ library. Link against SQLite, OpenSSL, BLAS, CUDA &mdash; anything with a C ABI.</p>
+<p>Shared libraries are loaded at runtime. Numeric functions (up to six arguments) and functions taking strings and integers can be called directly:</p>
+<pre><code>import c "libm" as m;
+println(m.cos(0.5));          // 0.8775825618903728
+import c "./libgeometry.so" as geo;
+println(geo.area(2.0, 3.0));</code></pre>
+<p>C++ libraries work the same way through <code>extern "C"</code> functions (<code>import cpp "libfoo"</code>).</p>
 
 <h3>Interpreter Mode (pyblock)</h3>
 <p>In interpreted mode, you can also use inline Python blocks for quick prototyping:</p>
@@ -1431,16 +1451,15 @@ pyblock {
 }
 println(result);    // "Mean = 3"</code></pre>
 <div class="callout warning">
-<strong>Note:</strong> <code>pyblock</code> is only available in interpreted mode (<code>waka run</code>). Use <code>py.call()</code> for compiled mode.
+<strong>Note:</strong> <code>pyblock</code> needs Python 3 on the machine and is disabled in web pages and under <code>--sandbox</code> (unless <code>--allow-ffi</code>).
 </div>
 
 <h3>Platform Support</h3>
 <table>
-<tr><th>Platform</th><th>Interpreter</th><th>Compiled</th><th>FFI (dlopen)</th></tr>
-<tr><td>Linux</td><td>Full</td><td>Full</td><td>Full</td></tr>
-<tr><td>macOS</td><td>Full</td><td>Full</td><td>Full</td></tr>
-<tr><td>Windows</td><td>Full</td><td>MinGW/MSYS2</td><td>Planned</td></tr>
-<tr><td>AIX / Solaris / HP-UX</td><td>Full</td><td>C99 + POSIX</td><td>dlopen compatible</td></tr>
+<tr><th>Platform</th><th>waka</th><th>waka build</th><th>Runtime-loaded integrations</th></tr>
+<tr><td>Linux x86_64 / aarch64 (glibc 2.17+)</td><td>Full</td><td>Full</td><td>libpython3, libsqlite3, libcurl, OpenCL</td></tr>
+<tr><td>macOS Apple Silicon / Intel</td><td>Full</td><td>Full (ad-hoc signed)</td><td>libpython3, libsqlite3, libcurl, OpenCL</td></tr>
+<tr><td>Windows x86_64</td><td>Full (MSVC or MinGW)</td><td>Full</td><td>python3XY.dll, winsqlite3.dll, curl.exe, OpenCL.dll</td></tr>
 </table>
 
 <!-- ============================================================ -->
@@ -1839,7 +1858,7 @@ println(math.abs(-42));        // 42</code></pre>
 <tr><td><code>model.meta(dict, key?)</code></td><td>Get metadata (all or by key)</td></tr>
 <tr><td><code>model.setMeta(dict, key, val)</code></td><td>Set metadata key-value pair</td></tr>
 <tr><td><code>model.loadGGUF(path)</code></td><td>Import GGUF weights (llama.cpp)</td></tr>
-<tr><td><code>model.loadONNX(path)</code></td><td>Import ONNX weights</td></tr>
+<tr><td><code>model.loadONNX(path)</code></td><td>Not built in (returns an error suggesting <code>import python "onnxruntime"</code>)</td></tr>
 </table>
 
 <p><strong>WKTM Format:</strong> <code>magic("WKTM") + version(u8) + n_tensors(u32) + [name_len(u32) + name + ndim(u8) + shape(i64[]) + data(f64[])]* + meta_len(u32) + json_metadata</code></p>
@@ -1850,7 +1869,7 @@ println(math.abs(-42));        // 42</code></pre>
 <h3>Python (<code>py</code>)</h3>
 <table>
 <tr><th>Function</th><th>Description</th></tr>
-<tr><td><code>py.available()</code></td><td>Check if libpython3 is loadable</td></tr>
+<tr><td><code>py.available()</code></td><td>Check if Python 3 (libpython) can be loaded</td></tr>
 <tr><td><code>py.import(name)</code></td><td>Import Python module, returns handle</td></tr>
 <tr><td><code>py.call(mod, method, ...args)</code></td><td>Call method on module</td></tr>
 <tr><td><code>py.eval(expr)</code></td><td>Evaluate Python expression</td></tr>
@@ -1859,7 +1878,7 @@ println(math.abs(-42));        // 42</code></pre>
 <h3>Java / JVM (<code>jvm</code>)</h3>
 <table>
 <tr><th>Function</th><th>Description</th></tr>
-<tr><td><code>jvm.available()</code></td><td>Check if libjvm is loadable (needs JAVA_HOME)</td></tr>
+<tr><td><code>jvm.available()</code></td><td>Check if a JDK (java and javac) is on PATH</td></tr>
 <tr><td><code>jvm.import(class)</code></td><td>Import Java class, returns handle</td></tr>
 <tr><td><code>jvm.call(cls, method, ...args)</code></td><td>Call Java method</td></tr>
 </table>
@@ -1883,7 +1902,60 @@ println(math.abs(-42));        // 42</code></pre>
 </table>
 
 <!-- ============================================================ -->
-<h2 id="examples">35. Complete Examples</h2>
+<h2 id="ai-agents">35. AI &amp; Agents</h2>
+
+<h3>The <code>ai</code> Module</h3>
+<p>Call large language models directly from Wakawaka. <code>ai.agent</code> runs a tool-use loop in which ordinary Wakawaka functions are the tools; their JSON schemas come from the parameter annotations.</p>
+<pre><code>let r = ai.complete("Summarise in one line: ...", effort: "low");
+println(r.text);                       // also r.stop_reason, r.usage, r.model, r.provider
+
+let reply = ai.chat([{"role": "user", "content": "Hi, I'm Ada."},
+                     {"role": "assistant", "content": "Hello Ada!"},
+                     {"role": "user", "content": "What's my name?"}], system: "Be terse.");
+
+let person = ai.json("Ana is 34 and lives in Lisbon.", schema: {
+    "type": "object",
+    "properties": {"name": {"type": "string"}, "age": {"type": "integer"}, "city": {"type": "string"}},
+    "required": ["name", "age", "city"], "additionalProperties": false,
+});
+println(person.age + 1);               // 35
+
+fn weather(city: str) -> str { return f"Sunny in {city}"; }
+fn add(a: int, b: int) -> int { return a + b; }
+let ag = ai.agent("Weather in Paris, and 1234 + 4321?", tools: [weather, add], max_turns: 10);
+println(ag.text);
+for s in ag.steps { println(f"{s.tool}({s.input}) -> {s.output}"); }</code></pre>
+<p>Tools can also be given as <code>{"name": ..., "description": ..., "fn": f, "params": &lt;JSON schema&gt;}</code> maps. <code>onStep: |s| ...</code> is called after every tool call.</p>
+
+<h3>Providers</h3>
+<p>The default provider is Anthropic's Claude (model <code>claude-opus-5-5</code>; credentials from <code>ant auth login</code>, <code>ANTHROPIC_API_KEY</code> or <code>ANTHROPIC_AUTH_TOKEN</code>). Other providers are reached through their OpenAI-compatible APIs with the same functions and response shape. Choose one per call with <code>provider:</code> or once with <code>ai.configure(provider:, model:, api_key:, base_url:)</code> or <code>WAKA_AI_PROVIDER</code>.</p>
+<table>
+<tr><th><code>provider:</code></th><th>Key variable</th><th>Default model</th></tr>
+<tr><td><code>anthropic</code></td><td><code>ANTHROPIC_API_KEY</code></td><td><code>claude-opus-5-5</code></td></tr>
+<tr><td><code>xai</code></td><td><code>XAI_API_KEY</code></td><td><code>grok-4.7</code></td></tr>
+<tr><td><code>deepseek</code></td><td><code>DEEPSEEK_API_KEY</code></td><td><code>deepseek-v4-pro</code></td></tr>
+<tr><td><code>moonshot</code></td><td><code>MOONSHOT_API_KEY</code></td><td><code>kimi-k3</code></td></tr>
+<tr><td><code>glm</code> (Z.ai)</td><td><code>ZAI_API_KEY</code> / <code>ZHIPUAI_API_KEY</code></td><td><code>glm-5.4</code></td></tr>
+<tr><td><code>openrouter</code></td><td><code>OPENROUTER_API_KEY</code></td><td>pass <code>model:</code></td></tr>
+<tr><td><code>openai</code>, <code>openai-compatible</code></td><td><code>OPENAI_API_KEY</code></td><td>pass <code>model:</code> (and <code>base_url:</code>)</td></tr>
+</table>
+
+<h3>Example: a Browsing News Agent</h3>
+<p><code>examples/news_agent.wk</code> gives a model two tools written in Wakawaka &mdash; <code>search_web</code> (DuckDuckGo HTML search) and <code>fetch_page</code> (RSS feeds become headline lists, HTML pages become text) &mdash; and asks for the top US headlines. The model decides what to search and which outlets to open, then returns a deduplicated list with sources and links.</p>
+<pre><code>waka run --sandbox --allow-net --allow-env examples/news_agent.wk            # Claude
+waka run --sandbox --allow-net --allow-env examples/news_agent.wk deepseek   # another provider</code></pre>
+
+<h3>Using Wakawaka from an AI Agent</h3>
+<ul>
+  <li><strong>JSON results</strong> &mdash; <code>waka run --json</code>, <code>waka eval --json</code>, <code>waka check --json</code> and <code>waka fmt --json</code> return one JSON object with structured errors (kind, file, line, column, source line, call stack).</li>
+  <li><strong>Sandbox</strong> &mdash; <code>--sandbox</code> plus <code>--allow-*</code> flags and <code>--timeout</code>, <code>--max-memory</code>, <code>--max-output</code>, <code>--max-steps</code> make it safe to run generated code. Denials say which flag would allow the operation.</li>
+  <li><strong>MCP server</strong> &mdash; <code>waka mcp</code> exposes the tools <code>waka_run</code>, <code>waka_eval</code> (persistent sessions), <code>waka_reset</code>, <code>waka_check</code>, <code>waka_format</code> and <code>waka_docs</code> over stdio. Code runs sandboxed in a child process by default. For Claude Code: <code>claude mcp add waka -- waka mcp</code>.</li>
+  <li><strong>JSON-lines REPL</strong> &mdash; <code>waka repl --jsonl</code> reads <code>{"id": 1, "code": "...", "timeout": 10}</code> (or raw code) per line and writes <code>{"id", "ok", "value", "stdout", "stderr", "error", "duration_ms"}</code>.</li>
+  <li><strong>Built-in docs</strong> &mdash; <code>waka doc agents</code>, <code>waka doc all</code>; <code>waka doc stdlib</code> is generated from the binary itself.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="examples">36. Complete Examples</h2>
 
 <h3>Hello World &mdash; Basic Language Tour</h3>
 <pre><code>// hello.wk &mdash; Demonstrates basic Wakawaka features
@@ -1904,8 +1976,8 @@ let nums = [1, 2, 3, 4, 5];
 nums.push(6);
 println(f"nums = {nums}");
 
-let sum = nums.reduce(|a, b| a + b, 0);
-println(f"sum  = {sum}");
+let total = nums.reduce(|a, b| a + b, 0);
+println(f"sum  = {total}");
 
 // Functional with closures
 let doubled = nums.map(|n| n * 2);
@@ -2174,7 +2246,7 @@ println(f"\nHOME = {home}");
 println("\nShell integration complete!");</code></pre>
 
 <footer>
-  <p><strong>Wakawaka Language User Guide</strong> &mdash; Version 1.0.0 &mdash; March 2026</p>
+  <p><strong>Wakawaka Language User Guide</strong> &mdash; Version 2.0.0 &mdash; December 2026</p>
   <p>&copy; 2025-2026 OpenCan.ai &mdash; MIT License</p>
   <p style="margin-top: 12px;">
     <a href="https://opencan.ai/pages/contact.html">Contact</a> &middot;

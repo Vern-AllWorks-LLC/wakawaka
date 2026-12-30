@@ -183,6 +183,7 @@ static const char DOC_AI[] =
 "    let r = ai.agent(\"What's the weather in Paris?\", tools: [weather], max_turns: 10);\n"
 "    r.text  r.steps (tool, input, output, error)  r.messages\n"
 "    tools may also be {\"name\": .., \"description\": .., \"fn\": f, \"params\": <JSON schema>} maps.\n"
+"  Full example: examples/news_agent.wk (a web-browsing agent with search_web and fetch_page tools).\n"
 "  Refusals are reported with r.refused == true; server-side fallbacks are on by default (fallback: false disables).\n"
 "  Other providers (OpenAI-compatible APIs), same functions and response shape:\n"
 "    ai.complete(\"hi\", provider: \"xai\")  provider: anthropic | openai | xai | deepseek | moonshot | glm | openrouter | openai-compatible\n"

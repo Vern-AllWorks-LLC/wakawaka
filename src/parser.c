@@ -709,6 +709,7 @@ static TypeAnn *parse_type(Parser *P) {
     if (KWD(P, K_fn)) {
         ADV(P);
         ty->name = sym_c("fn");
+        if (!CHK(P, TK_LPAREN)) return ty;   /* bare `fn` type */
         EXPECT(P, TK_LPAREN, "'('");
         while (!CHK(P, TK_RPAREN) && !CHK(P, TK_EOF)) { type_push(ty, parse_type(P)); if (!MATCH(P, TK_COMMA)) break; }
         EXPECT(P, TK_RPAREN, "')'");
@@ -2220,6 +2221,24 @@ static Node *parse_primary(Parser *P) {
             n->name = ADV(P)->sym;
             ADV(P);
             return n;
+        }
+        if (CHK(P, TK_LT) && t->sym->name[0] >= 'A' && t->sym->name[0] <= 'Z') {
+            /* explicit generic arguments: Stack<int>.new(), Box<str> { ... } — skipped at run time */
+            int k = P->pos, depth = 0, ok = 0;
+            for (; k < P->n; k++) {
+                int kk = P->toks[k].kind;
+                if (kk == TK_LT) depth++;
+                else if (kk == TK_GT) depth--;
+                else if (kk == TK_RSHIFT) depth -= 2;
+                else if (!(kk == TK_IDENT || kk == TK_COMMA || kk == TK_LBRACKET || kk == TK_RBRACKET || kk == TK_QUESTION ||
+                           (kk == TK_KEYWORD && P->toks[k].sym == K_fn) || kk == TK_NONE)) break;
+                if (depth <= 0) {
+                    int nk = k + 1 < P->n ? P->toks[k + 1].kind : TK_EOF;
+                    ok = depth == 0 && (nk == TK_DOT || nk == TK_LPAREN || nk == TK_LBRACE || nk == TK_DCOLON);
+                    break;
+                }
+            }
+            if (ok) P->pos = k + 1;
         }
         if (CHK(P, TK_LBRACE) && looks_like_struct_lit(P)) return parse_struct_lit(P, t->sym, t);
         n = NN(P, N_IDENT, t);

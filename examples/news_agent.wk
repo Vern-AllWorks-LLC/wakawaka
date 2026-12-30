@@ -1,0 +1,119 @@
+// Agentic web browsing: an AI agent that finds the latest US news headlines.
+//
+// The model decides what to search for and which pages to open, using two
+// tools written in WakaWaka: search_web (DuckDuckGo HTML search) and
+// fetch_page (RSS feeds become headline lists, HTML pages become plain text).
+//
+// Run:  waka run examples/news_agent.wk                  (Claude; needs `ant auth login` or ANTHROPIC_API_KEY)
+//       waka run examples/news_agent.wk deepseek         (any provider from `waka doc ai`)
+//       waka run --sandbox --allow-net --allow-env examples/news_agent.wk
+
+const USER_AGENT = "Mozilla/5.0 (compatible; WakaWakaNewsAgent/2.0)";
+const MAX_CHARS = 6000;
+
+// ── helpers ───────────────────────────────────────────────────────────────────
+
+fn decode_entities(s: str) -> str {
+    var t = s.replace("<![CDATA[", "").replace("]]>", "");
+    t = regex.replace(r"&#[xX]([0-9A-Fa-f]+);", |m| chr(int(m[3:-1], 16)), t);
+    t = regex.replace(r"&#(\d+);", |m| chr(int(m[2:-1])), t);
+    return t.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'")
+            .replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ");
+}
+
+fn url_decode(s: str) -> str {
+    return regex.replace(r"%([0-9A-Fa-f]{2})", |m| chr(int(m[1:], 16)), s.replace("+", " "));
+}
+
+fn strip_html(html: str) -> str {
+    var t = regex.replace(r"(?is)<(script|style|noscript|svg)\b.*?</\1>", "", html);
+    t = regex.replace(r"(?s)<[^>]+>", " ", t);
+    t = decode_entities(t);
+    return regex.replace(r"\s+", " ", t).trim();
+}
+
+fn tag_text(block: str, tag: str) -> str {
+    let m = regex.groups(f"(?s)<{tag}[^>]*>(.*?)</{tag}>", block);
+    if m == none { return ""; }
+    return strip_html(m[1] ?? "");
+}
+
+fn get(url: str) -> Result<str, str> {
+    let r = http.get(url, headers: {"User-Agent": USER_AGENT, "Accept": "text/html,application/rss+xml,application/xml;q=0.9,*/*;q=0.8"}, timeout: 20);
+    if !r.ok { return err(f"HTTP {r.status} for {url}"); }
+    return ok(r.text());
+}
+
+// ── tools the agent can call ──────────────────────────────────────────────────
+
+fn search_web(query: str) -> str {
+    let page = get("https://html.duckduckgo.com/html/?q=" + http.encode(query));
+    if page.isErr() { return f"search failed: {page.err().unwrap()}"; }
+    var results = [];
+    for m in regex.matches("(?s)class=\"result__a\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", page.unwrap()) {
+        var link = decode_entities(m.groups[0]);
+        let target = regex.groups(r"uddg=([^&]+)", link);
+        if target != none { link = url_decode(target[1]); }
+        if link.startsWith("//") { link = "https:" + link; }
+        results.push(f"- {strip_html(m.groups[1])}\n  {link}");
+        if results.len() >= 8 { break; }
+    }
+    if results.isEmpty() { return "no results"; }
+    return results.join("\n");
+}
+
+fn fetch_page(url: str) -> str {
+    let page = get(url);
+    if page.isErr() { return f"fetch failed: {page.err().unwrap()}"; }
+    let body = page.unwrap();
+    // RSS / Atom: return a compact list of the newest items
+    let items = regex.findAll(r"(?s)<item\b.*?</item>|<entry\b.*?</entry>", body);
+    if !items.isEmpty() {
+        var lines = [];
+        for it in items.take(15) {
+            var link = tag_text(it, "link");
+            if link == "" {
+                let href = regex.groups("<link[^>]*href=\"([^\"]+)\"", it);
+                if href != none { link = href[1]; }
+            }
+            let date = tag_text(it, "pubDate") ?? "";
+            lines.push(f"- {tag_text(it, "title")} ({date.trim()}) {link}");
+        }
+        let channel = tag_text(body, "title");
+        return f"Feed: {channel}\n" + lines.join("\n");
+    }
+    let text = strip_html(body);
+    if text.len() > MAX_CHARS { return text.slice(0, MAX_CHARS) + " …[truncated]"; }
+    return text;
+}
+
+// ── the agent ─────────────────────────────────────────────────────────────────
+
+let provider = os.args().get(0) ?? "anthropic";
+let model = os.args().get(1);
+ai.configure(provider: provider, model: model);
+
+println(f"News agent ({provider}) — browsing for the latest US headlines…\n");
+
+let task = "Find the latest top news headlines in the United States right now. " +
+           "Browse the web with your tools: search for current US news and open the feeds or pages of " +
+           "several major outlets (RSS feeds such as https://feeds.npr.org/1001/rss.xml, " +
+           "https://rss.nytimes.com/services/xml/rss/nyt/US.xml or " +
+           "https://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml are quick to read). " +
+           "Then reply with the 8 most important distinct stories as a numbered list: " +
+           "headline — source (date) — link. Merge duplicates across outlets. No other commentary.";
+
+let result = ai.agent(task,
+    tools: [
+        {"name": "search_web", "description": "Search the web (DuckDuckGo). Returns result titles and URLs.", "fn": search_web},
+        {"name": "fetch_page", "description": "Open a URL. RSS/Atom feeds return their newest items (title, date, link); HTML pages return their visible text, truncated.", "fn": fetch_page},
+    ],
+    system: "You are a careful news researcher. Only report headlines you actually saw in tool results; never invent stories or links.",
+    max_tokens: 6000,
+    max_turns: 12,
+    onStep: |s| println(f"  [{s.tool}] {s.input} -> {s.output.len()} chars"),
+);
+
+println("");
+println(result.text);
+println(f"\n({result.turns} turns, {result.steps.len()} tool calls, stop: {result.stop_reason})");
