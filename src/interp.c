@@ -3136,8 +3136,12 @@ int policy_check(Ctx *T, const char *cap, const char *detail) {
     else if (!strcmp(cap, "env")) allowed = !p->sandbox || p->allow_env;
     else if (!strcmp(cap, "threads")) allowed = 1;
     if (allowed) return 0;
-    rt_error_kind(T, "permission", "%s access is denied by the sandbox (%s); re-run with --allow-%s to permit it",
-                  cap, detail && *detail ? detail : cap, cap);
+    if (p->embedded)
+        rt_error_kind(T, "permission", "%s access is denied by the sandbox (%s); the app has not enabled it (allow_%s)",
+                      cap, detail && *detail ? detail : cap, cap);
+    else
+        rt_error_kind(T, "permission", "%s access is denied by the sandbox (%s); re-run with --allow-%s to permit it",
+                      cap, detail && *detail ? detail : cap, cap);
     return -1;
 }
 
@@ -3182,8 +3186,11 @@ int policy_path(Ctx *T, const char *path, int write) {
     real = plat_realpath(path);
     ok = under_any(real, list, nlist);
     if (!ok && !write) ok = under_any(real, p->write_paths, p->nwrite);
-    if (!ok) rt_error_kind(T, "permission", "%s access to '%s' is denied by the sandbox; allow it with --allow-%s=%s",
-                           write ? "write" : "read", real, write ? "write" : "read", real);
+    if (!ok && p->embedded)
+        rt_error_kind(T, "permission", "%s access to '%s' is denied by the sandbox; it is outside the folders the app allows",
+                      write ? "write" : "read", real);
+    else if (!ok) rt_error_kind(T, "permission", "%s access to '%s' is denied by the sandbox; allow it with --allow-%s=%s",
+                                write ? "write" : "read", real, write ? "write" : "read", real);
     free(real);
     return ok ? 0 : -1;
 }

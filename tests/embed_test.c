@@ -152,6 +152,8 @@ int main(void) {
     check_eval("sandbox net", vm, "http.get(\"http://example.com\")", "\"kind\":\"permission\"");
     check_eval("sandbox env", vm, "os.env(\"HOME\")", "\"kind\":\"permission\"");
     check_eval("sandbox read", vm, "fs.read(\"/etc/hosts\")", "\"kind\":\"permission\"");
+    check_eval("app wording (files)", vm, "fs.read(\"/etc/hosts\")", "outside the folders the app allows");
+    check_eval("app wording (caps)", vm, "$`echo hi`", "the app has not enabled it (allow_shell)");
     snprintf(code, sizeof code, "let p = os.tempDir() + \"/libwaka_test.txt\"; fs.write(p, \"ok\"); fs.read(p)");
     check_eval("temp dir writable", vm, code, "\"value_json\":\"ok\"");
     (void)tmp;

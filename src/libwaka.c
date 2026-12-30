@@ -356,6 +356,7 @@ waka_vm *waka_new(const waka_config *cfg) {
     vm = (waka_vm *)calloc(1, sizeof *vm);
     if (!vm) return NULL;
     vm->pol.sandbox = cfg->sandbox;
+    vm->pol.embedded = 1;
     vm->pol.allow_net = cfg->allow_net;
     vm->pol.allow_shell = cfg->allow_shell;
     vm->pol.allow_ffi = cfg->allow_ffi;

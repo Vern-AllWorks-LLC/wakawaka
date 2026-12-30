@@ -349,6 +349,7 @@ typedef struct Policy {
     int64_t steps;
     double deadline;       /* monotonic seconds; 0 = none */
     volatile int interrupt;  /* set from another thread to stop the running code */
+    int embedded;            /* libwaka: word denials for app developers, not CLI flags */
 } Policy;
 
 /* embedding: an HTTP transport supplied by the host application (used for http:// and https://) */
