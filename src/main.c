@@ -426,19 +426,6 @@ static void print_diag_text(FILE *f, const Diag *d, const char *src) {
     if (d->hint) fprintf(f, "  hint: %s\n", d->hint);
 }
 
-void diag_json(SB *sb, const Diag *d) {
-    sb_puts(sb, "{\"severity\":");
-    json_escape(sb, d->severity ? d->severity : "error", (size_t)-1);
-    sb_puts(sb, ",\"code\":");
-    json_escape(sb, d->code ? d->code : "error", (size_t)-1);
-    sb_puts(sb, ",\"message\":");
-    json_escape(sb, d->message ? d->message : "", (size_t)-1);
-    sb_puts(sb, ",\"file\":");
-    json_escape(sb, d->file ? d->file : "", (size_t)-1);
-    sb_printf(sb, ",\"line\":%d,\"col\":%d", d->line, d->col);
-    if (d->hint) { sb_puts(sb, ",\"hint\":"); json_escape(sb, d->hint, (size_t)-1); }
-    sb_putc(sb, '}');
-}
 
 /* ═══════════════════════════ run / eval ═══════════════════════════════ */
 static volatile int run_finished;

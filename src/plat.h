@@ -6,6 +6,12 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE && !TARGET_OS_MACCATALYST
+#define WAKA_NO_PROCESSES 1   /* iOS, iPadOS, tvOS, watchOS, visionOS: no fork/exec */
+#endif
+#endif
 
 #ifdef _WIN32
 #  define PLAT_WINDOWS 1
@@ -76,6 +82,7 @@ char **plat_listdir(const char *path, int *n);
 char  *plat_realpath(const char *path);    /* malloc'd absolute normalised path; works for non-existent leaf */
 char  *plat_exe_path(void);                /* malloc'd path of the running executable */
 char  *plat_temp_dir(void);                /* malloc'd */
+extern char *plat_temp_override;          /* embedding: the app's cache directory (Android apps have no TMPDIR) */
 int    plat_is_abs(const char *path);
 extern const char PLAT_SEP;                /* '/' or '\\' */
 /* read whole file; malloc'd, NUL-terminated; NULL on error */

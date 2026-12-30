@@ -5,3 +5,6 @@
 *.obj
 *.db
 __pycache__/
+bindings/swift/CWaka.xcframework/
+bindings/swift/.build/
+bindings/swift/.swiftpm/

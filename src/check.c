@@ -1341,3 +1341,18 @@ int check_program(Program *p, Diag **diags, int *ndiags) {
     *ndiags = c.nd;
     return c.nerr;
 }
+
+/* one diagnostic as a JSON object (waka check --json, libwaka) */
+void diag_json(SB *sb, const Diag *d) {
+    sb_puts(sb, "{\"severity\":");
+    json_escape(sb, d->severity ? d->severity : "error", (size_t)-1);
+    sb_puts(sb, ",\"code\":");
+    json_escape(sb, d->code ? d->code : "error", (size_t)-1);
+    sb_puts(sb, ",\"message\":");
+    json_escape(sb, d->message ? d->message : "", (size_t)-1);
+    sb_puts(sb, ",\"file\":");
+    json_escape(sb, d->file ? d->file : "", (size_t)-1);
+    sb_printf(sb, ",\"line\":%d,\"col\":%d", d->line, d->col);
+    if (d->hint) { sb_puts(sb, ",\"hint\":"); json_escape(sb, d->hint, (size_t)-1); }
+    sb_putc(sb, '}');
+}

@@ -29,7 +29,7 @@ $ scp news server:/usr/local/bin/      # that's the whole deployment
 $ ./news anthropic
 ```
 
-The `waka` toolchain itself is the same kind of file: one ~1–2 MB download per platform for Linux, macOS, Windows and Android, with nothing to install.
+The `waka` toolchain itself is the same kind of file: one ~1–2 MB download per platform for Linux, macOS, Windows and Android, with nothing to install. The interpreter is also available as a library to embed in iOS, Android and desktop apps (see [Embedding in apps](#embedding-in-apps-ios-android-desktop)), with the same sandbox.
 
 **Use case:** Hand a colleague, a customer or a CI job a small command-line tool (an LLM-powered helper, a report generator, a deploy script) as one file they can run, instead of instructions for setting up Python and its packages.
 
@@ -715,6 +715,73 @@ Code runs sandboxed by default; pass `"sandbox": false` or `"allow": ["net", "sh
 
 `waka repl --jsonl` keeps one interpreter alive and answers one JSON request per line (`{"id": 1, "code": "...", "timeout": 10}`, or raw code) with `{"id", "ok", "value", "stdout", "stderr", "error", "duration_ms"}`. `waka doc <topic>` (or `waka doc all`) prints a compact language and standard-library reference; `waka doc stdlib` is generated from the running binary, so it always matches it.
 
+## Embedding in apps (iOS, Android, desktop)
+
+`libwaka` is the interpreter as a library with a small C API (`libwaka.h`), packaged for iOS and macOS (`WakaKit`, a Swift package) and for Android (an AAR with a Java/Kotlin wrapper). An app can run scripts written by users, downloaded with content or produced by an LLM. They run inside the same sandbox as `waka run --sandbox`, and the app decides which capabilities and directories each session gets.
+
+| Package | Platforms | Contents |
+|---|---|---|
+| `WakaKit-<version>.zip` | iOS 13+ (device + simulator), macOS 11+ | Swift package: `WakaKit` wrapper + `CWaka.xcframework` |
+| `waka-<version>-android.aar` | Android 7+ (arm64-v8a, armeabi-v7a, x86_64, x86) | `com.vernallworks.waka.Waka` + `libwaka.so` (16 KB page aligned) |
+| `waka-<version>-apple.xcframework.zip` | iOS, macOS | The C library alone, for Objective-C/C/C++ apps |
+| `make lib` / CMake target `libwaka` | Linux, macOS, Windows | `build/libwaka.a` and a shared library exporting only `libwaka.h` |
+
+### Concepts
+
+- **Sessions:** variables, functions and imports persist across `eval` calls until `reset`.
+- **Results:** every result is JSON: `ok`, `value` (repr), `value_json` (the value as JSON), `stdout`, `stderr`, `error` (kind, message, line, column, stack) and `duration_ms`.
+- **Sandbox:** on by default. There is no shell, network, FFI or environment access, and file access covers only the directories you list plus the temp directory. Per-call `timeout`, `max_memory`, `max_output` and `max_steps` limits apply, and `interrupt()` stops a running script from any thread.
+- **Host functions:** expose app functionality to scripts as global functions. Arguments and results travel as JSON.
+- **HTTP transport:** the app supplies one, because iOS and Android apps have neither libcurl nor a `curl` program. `WakaKit` ships a `URLSession` transport and the Android wrapper an `HttpURLConnection` transport. The `http` and `ai` modules then work unchanged, LLM agents included.
+- **Threads:** calls block, are thread-safe, and run on an internal interpreter thread with a large stack.
+- **No shell commands on iOS:** apps there may not start other programs.
+
+### iOS and macOS (Swift)
+
+```swift
+import WakaKit
+
+Waka.useURLSession()
+let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+let waka = try Waka(config: .init(allowNetwork: true, writeDirectories: [docs], timeout: 30))
+try waka.register("appVersion") { _ in Bundle.main.infoDictionary?["CFBundleShortVersionString"] }
+
+let r = waka.eval("let v = appVersion(); [v, [1, 2, 3].map(|n| n * n)]")
+print(r.valueJSON ?? "", r.error?.message ?? "")
+```
+
+### Android (Kotlin or Java)
+
+```kotlin
+import com.vernallworks.waka.Waka
+
+Waka.useDefaultHttpTransport()                       // needs the INTERNET permission
+Waka(Waka.Config().allowNet(true).writeDir(filesDir.path).tempDir(cacheDir.path).timeout(30.0)).use { waka ->
+    waka.register("deviceModel") { _ -> "\"${android.os.Build.MODEL}\"" }   // JSON in, JSON out
+    val json = waka.eval("let m = deviceModel(); f\"Running on {m}\"")         // run off the main thread
+    val value = org.json.JSONObject(json).opt("value_json")
+}
+```
+
+Add the AAR with `implementation(files("libs/waka-<version>-android.aar"))`.
+
+### C
+
+```c
+#include "libwaka.h"
+
+waka_config cfg;
+waka_config_init(&cfg);                  /* sandboxed */
+cfg.timeout = 5;
+waka_vm *vm = waka_new(&cfg);
+char *r = waka_eval(vm, "let x = 6 * 7; x", 0);
+/* {"ok":true,"value":"42","value_json":42,"stdout":"","stderr":"","error":null,...} */
+waka_string_free(r);
+waka_free(vm);
+```
+
+The whole API is documented in [`src/libwaka.h`](src/libwaka.h): `waka_new`, `waka_eval`, `waka_reset`, `waka_check`, `waka_format`, `waka_interrupt`, `waka_register_function`, `waka_set_output_handler`, `waka_set_http_handler`. Build the Apple packages with `scripts/build-apple.sh` (macOS with Xcode) and the AAR with `scripts/build-android-lib.sh` (Android NDK + JDK).
+
 ## Building for macOS, Linux & Windows
 
 WakaWaka is written in portable C99 with no third-party dependencies: the interpreter, garbage collector, regex engine, YAML/JSON/CSV parsers, hashing, tensors and ML models are all part of the source tree. Optional integrations are loaded at runtime only when used: `libsqlite3` for `sql`, `libcurl` (or the `curl` command) for HTTPS, `libpython3` for Python interop, OpenCL for `gpu`, and `node`/`java`/`swift` executables for those bridges.
@@ -741,7 +808,7 @@ make CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-c
 
 The Android binaries run from a terminal app such as Termux, from `adb shell` (copy to `/data/local/tmp`), or bundled inside an app and started as a process. Shell literals use `/system/bin/sh` when `/bin/sh` is absent, and the temp directory falls back to `/data/local/tmp` when `TMPDIR` is unset. In Termux you can also build from source with `pkg install clang make && make`.
 
-iOS does not allow apps to start arbitrary executables, so there is no iOS command-line binary; running WakaWaka inside an iOS app would need an embeddable library build.
+iOS does not allow apps to start other programs, so there is no iOS command-line binary. To run WakaWaka inside an iOS (or Android) app, use the embeddable library: see [Embedding in apps](#embedding-in-apps-ios-android-desktop).
 
 ### Standalone executables
 
@@ -749,7 +816,7 @@ iOS does not allow apps to start arbitrary executables, so there is no iOS comma
 
 ### Automated builds (GitHub Actions)
 
-`.github/workflows/build.yml` builds on `ubuntu-22.04` and `ubuntu-22.04-arm` (inside manylinux2014 containers, so the binary needs only glibc 2.17; also tested on Debian 11), `macos-latest`, `macos-15-intel` and `windows-latest` (MSVC), and cross-compiles Android aarch64/x86_64 binaries with the NDK and runs the test suite on an Android emulator. Each binary runs the test suite and smoke tests away from the source tree (`run`, `check`, `eval --json`, the sandbox, `build` plus running the result, and an MCP round trip); a sanitizer job runs the tests under ASan/UBSan with a garbage collection every few allocations. A `v*` tag attaches the binaries, with SHA-256 files, to the GitHub Release.
+`.github/workflows/build.yml` builds on `ubuntu-22.04` and `ubuntu-22.04-arm` (inside manylinux2014 containers, so the binary needs only glibc 2.17; also tested on Debian 11), `macos-latest`, `macos-15-intel` and `windows-latest` (MSVC), cross-compiles Android aarch64/x86_64 binaries with the NDK and runs the test suite on an Android emulator, and builds the embeddable library: its C test runs on Linux, macOS, under ASan with GC stress, on the Android emulator and in the iOS simulator; the Java wrapper is tested on the emulator and the Swift package on macOS and the iOS simulator. A `v*` tag also attaches `WakaKit`, the Apple xcframework and the Android AAR. Each binary runs the test suite and smoke tests away from the source tree (`run`, `check`, `eval --json`, the sandbox, `build` plus running the result, and an MCP round trip); a sanitizer job runs the tests under ASan/UBSan with a garbage collection every few allocations. A `v*` tag attaches the binaries, with SHA-256 files, to the GitHub Release.
 
 ### Changes from 1.x (Python implementation)
 

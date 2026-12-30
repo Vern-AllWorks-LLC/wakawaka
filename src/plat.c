@@ -359,11 +359,14 @@ char *plat_exe_path(void) {
     if (!n || n >= 4096) return NULL;
     return from_w(buf);
 }
+char *plat_temp_override;
 char *plat_temp_dir(void) {
     wchar_t buf[MAX_PATH + 2];
-    DWORD n = GetTempPathW(MAX_PATH + 1, buf);
+    DWORD n;
     char *s;
     size_t l;
+    if (plat_temp_override) return p_strdup(plat_temp_override);
+    n = GetTempPathW(MAX_PATH + 1, buf);
     if (!n) return p_strdup(".");
     s = from_w(buf);
     l = strlen(s);
@@ -897,8 +900,9 @@ char *plat_exe_path(void) {
     return p_strdup(buf);
 #endif
 }
+char *plat_temp_override;
 char *plat_temp_dir(void) {
-    const char *t = getenv("TMPDIR");
+    const char *t = plat_temp_override ? plat_temp_override : getenv("TMPDIR");
     char *r;
     size_t l;
     if (!t || !*t) t = plat_isdir("/tmp") ? "/tmp" : "/data/local/tmp";   /* Android has no /tmp */
@@ -937,6 +941,12 @@ static int set_nonblock(int fd) { int fl = fcntl(fd, F_GETFL, 0); return fcntl(f
 static void set_cloexec(int fd) { fcntl(fd, F_SETFD, FD_CLOEXEC); }
 
 static pid_t spawn_child(const char *const *argv, const char *shell_cmd, int in_fd, int out_fd, int err_fd, int new_group) {
+#ifdef WAKA_NO_PROCESSES
+    /* iOS apps may not start other programs */
+    (void)argv; (void)shell_cmd; (void)in_fd; (void)out_fd; (void)err_fd; (void)new_group;
+    errno = ENOSYS;
+    return -1;
+#else
     pid_t pid = fork();
     if (pid == 0) {
         if (new_group) setpgid(0, 0);
@@ -954,6 +964,7 @@ static pid_t spawn_child(const char *const *argv, const char *shell_cmd, int in_
         _exit(127);
     }
     return pid;
+#endif
 }
 
 int plat_run(const char *const *argv, const char *shell_cmd, const char *input, size_t inlen,
@@ -975,7 +986,8 @@ int plat_run(const char *const *argv, const char *shell_cmd, const char *input, 
     if (pid < 0) {
         close(pin[1]); close(pout[0]);
         if (perr[0] >= 0) close(perr[0]);
-        res->status = -1; res->out = p_strdup(""); res->err = p_strdup("fork failed"); res->errlen = 11;
+        const char *why = errno == ENOSYS ? "starting programs is not supported on this platform" : "fork failed";
+        res->status = -1; res->out = p_strdup(""); res->err = p_strdup(why); res->errlen = strlen(why);
         return -1;
     }
     set_nonblock(pin[1]); set_nonblock(pout[0]);
@@ -1244,6 +1256,9 @@ plat_sock plat_tcp_connect(const char *host, int port, double timeout, char *err
     for (ai = res; ai; ai = ai->ai_next) {
         s = (plat_sock)socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if ((int)s < 0) { s = PLAT_BADSOCK; continue; }
+#ifdef SO_NOSIGPIPE
+        { int one = 1; setsockopt((int)s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one); }   /* a closed peer must not kill an embedding app */
+#endif
         if (connect((int)s, ai->ai_addr, (int)ai->ai_addrlen) == 0) break;
         CLOSESOCK((int)s);
         s = PLAT_BADSOCK;
@@ -1274,7 +1289,11 @@ long plat_sock_recv(plat_sock s, void *buf, size_t n, double timeout) {
 int plat_sock_send_all(plat_sock s, const void *buf, size_t n) {
     size_t off = 0;
     while (off < n) {
+#if defined(MSG_NOSIGNAL)
+        long w = (long)send((int)s, (const char *)buf + off, (int)(n - off), MSG_NOSIGNAL);
+#else
         long w = (long)send((int)s, (const char *)buf + off, (int)(n - off), 0);
+#endif
         if (w <= 0) return -1;
         off += (size_t)w;
     }

@@ -26,6 +26,8 @@ static Value resp_getattr(Ctx *T, Value self, Sym *name, int *found) {
 
 /* ═══════════════════════════ transports ═══════════════════════════════ */
 typedef struct HttpRes { int status; SB body; SB headers; char err[512]; } HttpRes;
+HttpHookFn g_http_hook;
+void *g_http_hook_ud;
 
 /* --- libcurl, loaded at runtime --- */
 typedef void CURL;
@@ -283,7 +285,8 @@ Value http_request(Ctx *T, const char *method, const char *url, Value headers, c
     if (timeout <= 0) timeout = 120;
     if (T->I->policy && T->I->policy->timeout > 0 && timeout > T->I->policy->timeout) timeout = T->I->policy->timeout;
     BLOCKING_BEGIN(T);
-    if (!strncmp(url, "http://", 7)) rc = via_socket(method, url, hv, nh, body, blen, timeout, &r);
+    if (g_http_hook) rc = g_http_hook(g_http_hook_ud, method, url, hv, nh, body, blen, timeout, &r.status, &r.headers, &r.body, r.err, sizeof r.err);
+    else if (!strncmp(url, "http://", 7)) rc = via_socket(method, url, hv, nh, body, blen, timeout, &r);
     else {
         curl_load();
         if (cu.ok) rc = via_libcurl(method, url, hv, nh, body, blen, timeout, &r);

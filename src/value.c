@@ -385,8 +385,8 @@ int value_equal(Value a, Value b) {
         return x == y || (x->len == y->len && (!x->hash || !y->hash || x->hash == y->hash) && !memcmp(x->data, y->data, (size_t)x->len));
     }
     case T_LIST: case T_TUPLE: {
-        Value *ia, *ib;
-        int64_t na, nb, i;
+        Value *ia = NULL, *ib = NULL;
+        int64_t na = 0, nb = 0, i;
         seq_items(a, &ia, &na);
         seq_items(b, &ib, &nb);
         if (na != nb) return 0;

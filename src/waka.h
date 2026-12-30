@@ -333,6 +333,8 @@ typedef struct Sink {
     size_t limit, written; /* max bytes (0 = unlimited) */
     int truncated;
     plat_mutex *lock;
+    void (*cb)(void *ud, int stream, const char *data, size_t len);   /* embedding: live output */
+    void *cb_ud;
 } Sink;
 
 typedef struct Policy {
@@ -346,7 +348,16 @@ typedef struct Policy {
     int64_t max_steps;
     int64_t steps;
     double deadline;       /* monotonic seconds; 0 = none */
+    volatile int interrupt;  /* set from another thread to stop the running code */
 } Policy;
+
+/* embedding: an HTTP transport supplied by the host application (used for http:// and https://) */
+struct HttpRes;
+typedef int (*HttpHookFn)(void *ud, const char *method, const char *url, char **hdrs, int nh,
+                          const char *body, size_t blen, double timeout,
+                          int *status, SB *headers, SB *resp_body, char *err, size_t errlen);
+extern HttpHookFn g_http_hook;
+extern void *g_http_hook_ud;
 
 struct Interp {
     Env *globals;
@@ -510,6 +521,7 @@ const char *docs_topic(const char *topic);
 void docs_list(SB *sb);
 int fmt_source(const char *src, size_t len, const char *file, SB *out, Diag *err);
 int check_program(Program *p, Diag **diags, int *ndiags);
+void diag_json(SB *sb, const Diag *d);
 int serve_main(const char *root, const char *host, int port, Policy *pol, int quiet);
 
 #endif

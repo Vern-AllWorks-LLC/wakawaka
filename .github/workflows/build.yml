@@ -84,6 +84,10 @@ jobs:
       - name: Test suite
         run: bash tests/run_tests.sh "./waka${EXT}"
 
+      - name: Embedding library (libwaka) test
+        if: runner.os != 'Windows'
+        run: make lib test-lib CC=${{ runner.os == 'macOS' && 'clang' || 'gcc' }}
+
       - name: Smoke tests (away from the source tree)
         run: |
           set -euo pipefail
@@ -138,7 +142,7 @@ jobs:
           generate_release_notes: true
 
   android:
-    name: android (aarch64, x86_64)
+    name: android (CLI + app library)
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -161,6 +165,23 @@ jobs:
           ls -la release
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
+      - name: Build the app library (AAR) and its tests
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          bash scripts/build-android-lib.sh "${VERSION#v}"
+          cp build/android-lib/waka-${VERSION#v}.aar "release/waka-${VERSION}-android.aar"
+          (cd release && sha256sum "waka-${VERSION}-android.aar" > "waka-${VERSION}-android.aar.sha256")
+          TC="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$TC/x86_64-linux-android24-clang" -O2 -std=c99 -DWAKA_LIBRARY -Isrc -o build/embed_test_android \
+              tests/embed_test.c $(ls src/*.c | grep -v '^src/main.c$') -lm -ldl
+          mkdir -p build/jtest
+          javac --release 8 -Xlint:-options -d build/jtest bindings/android/java/com/vernallworks/waka/Waka.java bindings/android/test/WakaTest.java
+          D8="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)d8"
+          "$D8" --min-api 24 --output build/jtest $(find build/jtest -name '*.class')
+          mv build/jtest/classes.dex build/WakaTest.dex
+          ls -la release build/WakaTest.dex build/embed_test_android
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -175,12 +196,78 @@ jobs:
           target: default
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: bash tests/android_run.sh release/waka-${{ env.VERSION }}-android-x86_64
+          script: bash tests/android_run.sh release/waka-${{ env.VERSION }}-android-x86_64 && bash tests/android_lib_run.sh build/embed_test_android build/android-lib/aar/jni/x86_64/libwaka.so build/WakaTest.dex
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: waka-${{ env.VERSION }}-android
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          files: release/*
+
+  apple:
+    name: apple (iOS + macOS library, Swift)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build CWaka.xcframework and WakaKit
+        run: |
+          set -euo pipefail
+          VERSION="${{ github.event.inputs.tag || github.ref_name }}"
+          case "$VERSION" in v*) ;; *) VERSION="dev-${GITHUB_SHA::7}" ;; esac
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          bash scripts/build-apple.sh "${VERSION#v}"
+          mkdir -p release
+          cp "build/apple/waka-${VERSION#v}-apple.xcframework.zip" "release/waka-${VERSION}-apple.xcframework.zip"
+          cp "build/apple/WakaKit-${VERSION#v}.zip" "release/WakaKit-${VERSION}.zip"
+          (cd release && for f in *.zip; do shasum -a 256 "$f" > "$f.sha256"; done)
+          ls -la release
+
+      - name: Pick and boot an iPhone simulator
+        run: |
+          set -euo pipefail
+          DEV=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          print(next(x["udid"] for k, v in sorted(d.items(), reverse=True) if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          echo "SIM=$DEV" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEV" || true
+          xcrun simctl bootstatus "$DEV" -b
+
+      - name: C API test on the iOS simulator
+        run: |
+          set -euo pipefail
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          ARCH=$(uname -m)
+          xcrun --sdk iphonesimulator clang -O2 -target "${ARCH}-apple-ios13.0-simulator" -isysroot "$SDK" -Isrc \
+              -o build/embed_test_ios tests/embed_test.c build/apple/obj/sim/libwaka.a
+          xcrun simctl spawn "$SIM" "$PWD/build/embed_test_ios"
+
+      - name: Swift tests (macOS)
+        run: |
+          cp -R build/apple/CWaka.xcframework bindings/swift/
+          cd bindings/swift && WAKA_TEST_NETWORK=1 swift test
+
+      - name: Swift tests (iOS simulator)
+        run: |
+          cd bindings/swift
+          SCHEME=$(xcodebuild -list -json | python3 -c 'import json,sys; s=json.load(sys.stdin)["workspace"]["schemes"]; print("WakaKit-Package" if "WakaKit-Package" in s else s[0])')
+          xcodebuild test -scheme "$SCHEME" -destination "id=$SIM" -quiet
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: waka-${{ env.VERSION }}-apple
           path: release/*
           if-no-files-found: error
           retention-days: 14
@@ -199,6 +286,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: ASan + UBSan with a GC every 3 allocations
         run: make test-asan CC=gcc
+      - name: libwaka under ASan + UBSan with a GC every 3 allocations
+        run: |
+          make lib build/embed_test CC=gcc OPT="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" LDFLAGS="-fsanitize=address,undefined" LIBS="-lm -lpthread -ldl -fsanitize=address,undefined"
+          WAKA_GC_STRESS=3 ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0 ./build/embed_test
 
 permissions:
   contents: write

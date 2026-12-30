@@ -164,6 +164,11 @@ void interp_tick(Ctx *T) {
         }
         gc_over_limit = 0;
     }
+    if (p && p->interrupt) {
+        p->interrupt = 0;
+        rt_error_kind(T, "interrupted", "execution was interrupted by the host");
+        return;
+    }
     if (p && p->deadline > 0 && plat_monotonic() > p->deadline) {
         rt_error_kind(T, "limit", "time limit of %g seconds exceeded", p->timeout);
         return;
@@ -3179,6 +3184,7 @@ void sink_write(Interp *I, int err, const char *s, size_t n) {
         return;
     }
     k->written += n;
+    if (k->cb) k->cb(k->cb_ud, err, s, n);
     if (k->f) fwrite(s, 1, n, k->f);
     else if (k->buf) sb_put(k->buf, s, n);
 }
