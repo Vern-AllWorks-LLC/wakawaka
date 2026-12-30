@@ -100,7 +100,8 @@ jobs:
           ./waka$EXT fmt --check hello.wk || true
           ./waka$EXT eval --json 'let x = [1, 2, 3]; x.map(|n| n * n)' | tee eval.json
           grep -q '"value":"\[1, 4, 9\]"' eval.json
-          ./waka$EXT run --json --sandbox -e '$`echo hi`' | grep -q '"kind":"permission"'
+          { ./waka$EXT run --json --sandbox -e '$`echo hi`' || true; } > sandbox.json
+          grep -q '"kind":"permission"' sandbox.json
           ./waka$EXT build hello.wk -o hello_native$EXT
           ./hello_native$EXT | grep -q "Hello, World!"
           printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
