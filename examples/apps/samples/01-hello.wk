@@ -1,0 +1,8 @@
+// Hello from inside the app. Everything here runs in the WakaWaka sandbox.
+let name = "Waka Playground";
+println(f"Hello from {name}!");
+println(f"Running on {os.platform()} ({os.arch()})");
+
+let squares = [1, 2, 3, 4, 5].map(|n| n * n);
+println(f"Squares: {squares}");
+squares.sum()          // the last expression is the result

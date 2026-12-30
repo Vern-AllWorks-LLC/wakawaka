@@ -1,0 +1,8 @@
+// device() is a host function: the app implements it in Swift or Kotlin
+// and exposes it to scripts. Arguments and results travel as JSON.
+let d = device();
+println(f"Platform:    {d.platform}");
+println(f"Model:       {d.model}");
+println(f"OS version:  {d.os_version}");
+println(f"App version: {d.app_version}");
+d

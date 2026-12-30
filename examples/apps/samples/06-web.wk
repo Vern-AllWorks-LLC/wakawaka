@@ -1,0 +1,8 @@
+// Needs "Allow network" in Settings. Requests go through the app's own HTTP
+// stack (URLSession on iOS, HttpURLConnection on Android).
+let r = http.get("https://example.com/", timeout: 20);
+let m = regex.groups(r"(?s)<title>(.*?)</title>", r.text());
+let title = m?.[1] ?? "(none)";
+println(f"HTTP {r.status}, {r.text().len()} bytes");
+println(f"Title: {title}");
+r.status

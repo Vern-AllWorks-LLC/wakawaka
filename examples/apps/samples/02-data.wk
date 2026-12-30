@@ -1,0 +1,24 @@
+// Structs, closures, pattern matching and the pipe operator.
+struct Expense { what: str, amount: float, tag: str }
+
+let expenses = [
+    Expense { what: "Coffee",  amount: 3.80,  tag: "food" },
+    Expense { what: "Train",   amount: 12.50, tag: "travel" },
+    Expense { what: "Lunch",   amount: 14.20, tag: "food" },
+    Expense { what: "Book",    amount: 22.00, tag: "fun" },
+    Expense { what: "Taxi",    amount: 18.75, tag: "travel" },
+];
+
+var totals = {};
+for e in expenses { totals[e.tag] = (totals.get(e.tag) ?? 0.0) + e.amount; }
+
+var tags = totals.keys();
+tags.sort();
+for tag in tags {
+    let label = match tag { "food" => "🍽  food", "travel" => "🚆 travel", _ => "🎉 " + tag };
+    println(f"{label:<12} {totals[tag]:>7.2f}");
+}
+
+let big = expenses |> filter(|e| e.amount > 15.0) |> map(|e| e.what);
+println(f"Over 15: {big}");
+totals

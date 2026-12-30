@@ -1,0 +1,7 @@
+// Runs forever: press Stop. The app calls interrupt() from the UI thread and
+// the script ends with an "interrupted" error.
+var i = 0;
+while true {
+    i += 1;
+    if i % 2000000 == 0 { println(f"still counting… {i}"); }
+}

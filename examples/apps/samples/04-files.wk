@@ -1,0 +1,12 @@
+// Scripts may only touch the folders the app allows: here, the app's own
+// documents folder (documentsDir() is a host function) and the temp folder.
+let dir = documentsDir();
+let path = dir + "/notes.txt";
+
+let line = f"Note written at {time.now()}\n";
+fs.append(path, line);
+
+let notes = fs.read(path).trim().split("\n");
+println(f"{notes.len()} note(s) in {path}:");
+for n in notes[-5:] { println("  " + n); }   // the last five
+notes.len()

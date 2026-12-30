@@ -1,0 +1,42 @@
+// An AI agent that reads news feeds and picks the top headlines.
+// Needs "Allow network" and an Anthropic API key in Settings.
+// secret() is a host function: the key stays in the app, never in the script.
+
+fn clean(s: str) -> str {
+    let t = regex.replace(r"(?s)<[^>]+>", "", s.replace("<![CDATA[", "").replace("]]>", ""));
+    return t.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").trim();
+}
+
+fn fetch_feed(url: str) -> str {
+    let r = http.get(url, timeout: 20);
+    if !r.ok { return f"failed: HTTP {r.status}"; }
+    var lines = [];
+    for item in regex.findAll(r"(?s)<item\b.*?</item>", r.text()).take(12) {
+        let t = regex.groups(r"(?s)<title[^>]*>(.*?)</title>", item);
+        let l = regex.groups(r"(?s)<link[^>]*>(.*?)</link>", item);
+        let title = clean(t?.[1] ?? "");
+        let link = clean(l?.[1] ?? "");
+        lines.push(f"- {title} {link}");
+    }
+    return lines.join("\n");
+}
+
+let key = secret("anthropic");
+if key == none { panic("Add an Anthropic API key in Settings first."); }
+ai.configure(api_key: key);
+
+let tools = [{
+    "name": "fetch_feed",
+    "description": "Fetch an RSS feed and return its newest items as '- title link' lines. Useful feeds: https://feeds.npr.org/1001/rss.xml, https://feeds.bbci.co.uk/news/world/rss.xml, https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml",
+    "fn": fetch_feed,
+}];
+
+println("Reading the news…");
+let r = ai.agent(
+    "Read two or three of the feeds and list the five most important headlines right now, one line each: headline — source. Only use headlines that appear in the feeds.",
+    tools: tools, max_turns: 6, max_tokens: 1500,
+    onStep: |s| println(f"  [{s.tool}] {s.input}"),
+);
+println("");
+println(r.text);
+r.turns

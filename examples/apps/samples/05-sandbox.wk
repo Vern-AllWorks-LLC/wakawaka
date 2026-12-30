@@ -1,0 +1,5 @@
+// This script is meant to fail: it tries to read a file outside the folders
+// the app allowed. The sandbox stops it with a "permission" error.
+println("Trying to read a system file…");
+let secrets = fs.read("/etc/hosts");
+println(secrets)     // never reached

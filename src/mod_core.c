@@ -640,8 +640,12 @@ FN(os_platform) {
     UNUSED;
 #ifdef _WIN32
     return str_c("win32");
+#elif defined(__APPLE__) && defined(WAKA_NO_PROCESSES)
+    return str_c("ios");
 #elif defined(__APPLE__)
     return str_c("darwin");
+#elif defined(__ANDROID__)
+    return str_c("android");
 #else
     return str_c("linux");
 #endif
