@@ -2,7 +2,7 @@
 # Run the test suite on a connected Android device or emulator through adb.
 # usage: tests/android_run.sh path/to/waka-android-binary
 set -u
-BIN="$1"
+BIN="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 D=/data/local/tmp/wk
 cd "$(dirname "$0")"
 adb shell "rm -rf $D && mkdir -p $D/cases"
