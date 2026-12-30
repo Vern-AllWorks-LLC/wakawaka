@@ -122,10 +122,19 @@ static void finalize_policy(Policy *p) {
 
 /* ═══════════════════════════ embedded payload (waka build) ════════════ */
 #define PAYLOAD_MAGIC "WAKAPAYLOAD1"
-#ifdef __APPLE__
+#if defined(__APPLE__) && !defined(WAKA_SLOT_PAYLOAD)
+#define WAKA_SLOT_PAYLOAD 1
+#endif
+#ifdef WAKA_SLOT_PAYLOAD
 #define SLOT_SIZE (1u << 20)
 /* a patchable region inside the binary (appending would break code signatures on macOS) */
 static volatile unsigned char payload_slot[SLOT_SIZE] = "WAKASLOT_v1_MARKER_7f3a9c";
+/* Build the tags at runtime so the slot holds the only copy of them in the binary. */
+static void slot_tag(char *out, int filled) {
+    strcpy(out, "WAKASLOT");
+    strcat(out, "_v1_");
+    strcat(out, filled ? "FILLED_" : "MARKER_7f3a9c");
+}
 #endif
 
 typedef struct VFile { char *name; char *data; size_t len; } VFile;
@@ -168,13 +177,13 @@ static int load_payload_blob(const unsigned char *p, size_t n) {
 }
 
 static int detect_payload(void) {
-#ifdef __APPLE__
-    const char *mk = "WAKASLOT_v1_MARKER_7f3a9c";
-    if (memcmp((const void *)payload_slot, "WAKASLOT_v1_FILLED_", 19) == 0) {
+#ifdef WAKA_SLOT_PAYLOAD
+    char filled[24];
+    slot_tag(filled, 1);
+    if (memcmp((const void *)payload_slot, filled, 19) == 0) {
         uint32_t len = rd32((const unsigned char *)payload_slot + 32);
         if (len + 36 <= SLOT_SIZE) return load_payload_blob((const unsigned char *)payload_slot + 36, len) == 0;
     }
-    (void)mk;
     return 0;
 #else
     char *exe = plat_exe_path();
@@ -320,16 +329,23 @@ static int cmd_build(int argc, char **argv, Opts *o) {
     }
     exe = plat_exe_path();
     if (!exe || !(data = plat_read_file(exe, &elen))) { fprintf(stderr, "waka build: cannot read the waka executable\n"); return EXIT_RUNTIME; }
-#ifdef __APPLE__
+#ifdef WAKA_SLOT_PAYLOAD
     {
-        const char *mk = "WAKASLOT_v1_MARKER_7f3a9c";
-        size_t k, mlen = strlen(mk);
+        char mk[32], fk[32];
+        size_t k, mlen, flen;
         char *pos = NULL;
-        for (k = 0; k + mlen <= elen; k++) if (data[k] == 'W' && !memcmp(data + k, mk, mlen)) { pos = data + k; break; }
+        slot_tag(mk, 0);
+        slot_tag(fk, 1);
+        mlen = strlen(mk);
+        flen = strlen(fk);
+        for (k = 0; k + mlen <= elen; k++) {
+            if (data[k] != 'W') continue;
+            if (!memcmp(data + k, mk, mlen) || !memcmp(data + k, fk, flen)) { pos = data + k; break; }
+        }
         if (!pos) { fprintf(stderr, "waka build: this waka binary has no payload slot\n"); return EXIT_RUNTIME; }
         if (blob.len + 36 > SLOT_SIZE) { fprintf(stderr, "waka build: program too large for the macOS payload slot (%zu bytes, max %u)\n", blob.len, SLOT_SIZE - 36); return EXIT_RUNTIME; }
         memset(pos, 0, 36);
-        memcpy(pos, "WAKASLOT_v1_FILLED_", 19);
+        memcpy(pos, fk, flen);
         pos[32] = (char)(blob.len & 0xFF); pos[33] = (char)((blob.len >> 8) & 0xFF);
         pos[34] = (char)((blob.len >> 16) & 0xFF); pos[35] = (char)((blob.len >> 24) & 0xFF);
         memcpy(pos + 36, blob.buf, blob.len);
@@ -907,7 +923,7 @@ int main(int argc, char **argv) {
     g_color = plat_isatty(2) && !(nc && *nc);
     if (getenv("WAKA_COLOR")) g_color = 1;
     detect_payload();
-#ifdef __APPLE__
+#ifdef WAKA_SLOT_PAYLOAD
     (void)payload_slot[0];
 #endif
     memset(&ma, 0, sizeof ma);
