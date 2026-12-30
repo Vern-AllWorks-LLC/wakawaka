@@ -208,6 +208,7 @@ footer a:hover { text-decoration: underline; }
     <a href="#ffi">Foreign Modules (FFI)</a>
     <a href="#webserver">Web Server</a>
     <a href="#ai-agents">AI &amp; Agents</a>
+    <a href="#embedding">Embedding in Apps</a>
     <div class="nav-section">Reference</div>
     <a href="#ref-builtins">Builtin Functions</a>
     <a href="#ref-string">String Methods</a>
@@ -1478,7 +1479,7 @@ println(result);    // "Mean = 3"</code></pre>
 <tr><td>macOS Apple Silicon / Intel</td><td>Full</td><td>Full (ad-hoc signed)</td><td>libpython3, libsqlite3, libcurl, OpenCL</td></tr>
 <tr><td>Windows x86_64</td><td>Full (MSVC or MinGW)</td><td>Full</td><td>python3XY.dll, winsqlite3.dll, curl.exe, OpenCL.dll</td></tr>
 <tr><td>Android aarch64 / x86_64 (7.0+)</td><td>Full (Termux, <code>adb shell</code>, or started by an app)</td><td>Full</td><td>libsqlite3, curl (Termux), python (Termux)</td></tr>
-<tr><td>iOS</td><td colspan="3">Not available: iOS apps cannot start arbitrary executables. Embedding Wakawaka in an app would need a library build.</td></tr>
+<tr><td>iOS 13+ (apps)</td><td colspan="3">No command-line binary (iOS apps cannot start other programs). Embed the interpreter with <code>WakaKit</code>; see <a href="#embedding">Embedding in Apps</a>. Shell literals are unavailable.</td></tr>
 </table>
 
 <!-- ============================================================ -->
@@ -1974,7 +1975,65 @@ waka run --sandbox --allow-net --allow-env examples/news_agent.wk deepseek   # a
 </ul>
 
 <!-- ============================================================ -->
-<h2 id="examples">36. Complete Examples</h2>
+<h2 id="embedding">36. Embedding in Apps</h2>
+
+<p><code>libwaka</code> is the interpreter as a library with a small C API (<code>libwaka.h</code>). It is packaged for iOS and macOS as <code>WakaKit</code>, a Swift package, and for Android as an AAR with a Java/Kotlin wrapper. Apps use it to run scripts written by users, shipped with content or produced by an LLM, inside the same sandbox as <code>waka run --sandbox</code>.</p>
+
+<table>
+<tr><th>Package</th><th>Platforms</th><th>Contents</th></tr>
+<tr><td><code>WakaKit-&lt;version&gt;.zip</code></td><td>iOS 13+ (device, simulator), macOS 11+</td><td>Swift wrapper + <code>CWaka.xcframework</code></td></tr>
+<tr><td><code>waka-&lt;version&gt;-android.aar</code></td><td>Android 7+ (arm64-v8a, armeabi-v7a, x86_64, x86)</td><td><code>com.vernallworks.waka.Waka</code> + <code>libwaka.so</code></td></tr>
+<tr><td><code>waka-&lt;version&gt;-apple.xcframework.zip</code></td><td>iOS, macOS</td><td>The C library alone</td></tr>
+<tr><td><code>make lib</code> / CMake <code>libwaka</code></td><td>Linux, macOS, Windows</td><td>Static and shared library</td></tr>
+</table>
+
+<h3>How it works</h3>
+<ul>
+  <li><strong>Sessions</strong> keep variables, functions and imports across <code>eval</code> calls until <code>reset</code>.</li>
+  <li><strong>Results</strong> are JSON: <code>ok</code>, <code>value</code> (repr), <code>value_json</code> (the value as JSON), <code>stdout</code>, <code>stderr</code>, <code>error</code> (kind, message, line, column, stack), <code>duration_ms</code>.</li>
+  <li><strong>Sandbox</strong> is on by default: no shell, network, FFI or environment access, and files only in the directories the app lists plus the temp directory. Per-call time, memory, output and step limits apply, and <code>interrupt()</code> stops a script from any thread.</li>
+  <li><strong>Host functions</strong> expose app features to scripts as global functions, with arguments and results passed as JSON.</li>
+  <li><strong>HTTP transport</strong> comes from the app, because iOS and Android apps have neither libcurl nor <code>curl</code>. WakaKit includes a <code>URLSession</code> transport and the Android wrapper an <code>HttpURLConnection</code> transport, so the <code>http</code> and <code>ai</code> modules (LLM agents included) work unchanged.</li>
+  <li><strong>Threads</strong>: calls block and are thread-safe. Code runs on an internal interpreter thread with a large stack; host functions and output handlers are called on that thread.</li>
+</ul>
+
+<h3>iOS and macOS (Swift)</h3>
+<pre><code>import WakaKit
+
+Waka.useURLSession()
+let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+let waka = try Waka(config: .init(allowNetwork: true, writeDirectories: [docs], timeout: 30))
+try waka.register("appVersion") { _ in Bundle.main.infoDictionary?["CFBundleShortVersionString"] }
+
+let r = waka.eval("let v = appVersion(); [v, [1, 2, 3].map(|n| n * n)]")
+print(r.valueJSON ?? "", r.error?.message ?? "")</code></pre>
+<p>Unzip <code>WakaKit-&lt;version&gt;.zip</code> and add the folder in Xcode with <strong>File &rarr; Add Package Dependencies &rarr; Add Local</strong>.</p>
+
+<h3>Android (Kotlin or Java)</h3>
+<pre><code>import com.vernallworks.waka.Waka
+
+Waka.useDefaultHttpTransport()   // needs the INTERNET permission
+Waka(Waka.Config().allowNet(true).writeDir(filesDir.path).tempDir(cacheDir.path).timeout(30.0)).use { waka -&gt;
+    waka.register("deviceModel") { _ -&gt; "\"${android.os.Build.MODEL}\"" }   // JSON in, JSON out
+    val json = waka.eval("let m = deviceModel(); f\"Running on {m}\"")        // call off the main thread
+    val value = org.json.JSONObject(json).opt("value_json")
+}</code></pre>
+<p>Add the AAR with <code>implementation(files("libs/waka-&lt;version&gt;-android.aar"))</code>. Pass <code>tempDir(cacheDir.path)</code>, because Android apps have no <code>TMPDIR</code>.</p>
+
+<h3>C</h3>
+<pre><code>#include "libwaka.h"
+
+waka_config cfg;
+waka_config_init(&amp;cfg);              /* sandboxed */
+cfg.timeout = 5;
+waka_vm *vm = waka_new(&amp;cfg);
+char *r = waka_eval(vm, "let x = 6 * 7; x", 0);   /* {"ok":true,"value":"42","value_json":42,...} */
+waka_string_free(r);
+waka_free(vm);</code></pre>
+<p>Also: <code>waka_reset</code>, <code>waka_check</code>, <code>waka_format</code>, <code>waka_interrupt</code>, <code>waka_register_function</code>, <code>waka_set_output_handler</code>, <code>waka_set_http_handler</code>. See <code>src/libwaka.h</code>.</p>
+
+<!-- ============================================================ -->
+<h2 id="examples">37. Complete Examples</h2>
 
 <h3>Hello World &mdash; Basic Language Tour</h3>
 <pre><code>// hello.wk &mdash; Demonstrates basic Wakawaka features

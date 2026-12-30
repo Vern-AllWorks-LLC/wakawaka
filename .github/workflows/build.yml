@@ -262,7 +262,10 @@ jobs:
         run: |
           cd bindings/swift
           SCHEME=$(xcodebuild -list -json | python3 -c 'import json,sys; s=json.load(sys.stdin)["workspace"]["schemes"]; print("WakaKit-Package" if "WakaKit-Package" in s else s[0])')
-          xcodebuild test -scheme "$SCHEME" -destination "id=$SIM" -quiet
+          set -o pipefail
+          TEST_RUNNER_WAKA_TEST_NETWORK=1 xcodebuild test -scheme "$SCHEME" -destination "id=$SIM" 2>&1 | tee xcodebuild.log \
+            | grep -E "Test Case .* (passed|failed)|Executed [0-9]+ test|\*\* TEST (SUCCEEDED|FAILED)"
+          grep -q "TEST SUCCEEDED" xcodebuild.log
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
