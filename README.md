@@ -1,6 +1,37 @@
 # WakaWaka
 
-WakaWaka (`.wk`) is a modern, multi-paradigm, AI-native programming language from OpenCan.ai that fuses Rust-style safety, Go-style concurrency, Python-style expressiveness, and Zig-style compile-time evaluation. The toolchain is a single dependency-free executable written in portable C99 (Linux, macOS and Windows). It runs programs with `waka run`, packages them as standalone native executables with `waka build`, and ships batteries-included: a comment-preserving formatter, a type checker, a REPL, a web server, and first-class tensors, autodiff, ML models, pipelines and model I/O. It is built to be driven by AI agents as well as people: machine-readable `--json` results, a capability sandbox with resource limits, a JSON-lines REPL, an MCP server (`waka mcp`) and built-in reference docs (`waka doc`). Safety is the default — Option/Result types eliminate null crashes, while shell and SQL literals auto-escape interpolated values to prevent injection.
+WakaWaka (`.wk`) is a modern, multi-paradigm, AI-native programming language from OpenCan.ai that fuses Rust-style safety, Go-style concurrency, Python-style expressiveness, and Zig-style compile-time evaluation. Two things set it apart: **it is a safe place to run code an AI agent wrote** (a built-in capability sandbox with resource limits, no containers needed), and **it turns a script into one self-contained executable** of about a megabyte that needs no runtime, packages or installer. The toolchain is a single dependency-free executable written in portable C99 (Linux, macOS, Windows and Android). It runs programs with `waka run`, packages them as standalone native executables with `waka build`, and ships batteries-included: a comment-preserving formatter, a type checker, a REPL, a web server, and first-class tensors, autodiff, ML models, pipelines and model I/O. It is built to be driven by AI agents as well as people: machine-readable `--json` results, a capability sandbox with resource limits, a JSON-lines REPL, an MCP server (`waka mcp`) and built-in reference docs (`waka doc`). Safety is the default — Option/Result types eliminate null crashes, while shell and SQL literals auto-escape interpolated values to prevent injection.
+
+## Why WakaWaka
+
+### A sandbox for code an AI agent wrote
+
+Agents increasingly write code and then run it. In most languages that means trusting the code or building a container around it. WakaWaka has the guard rails built in: `--sandbox` starts with no shell, no network, no foreign-function interop, no environment variables and file access only to the working and temp directories, and you grant each capability by name. Every run can be bounded in time, memory, output and steps, and the result comes back as JSON that says exactly what happened.
+
+```
+$ waka run --sandbox --json --timeout 5 --max-memory 256 agent_wrote_this.wk
+{"ok":false,"exit_code":1,"error":{"kind":"permission","message":"net access is denied by the sandbox (https://api.example.com); re-run with --allow-net to permit it", ...}, ...}
+
+$ waka run --sandbox --allow-net --allow-read=./data --timeout 30 report.wk   # grant only what it needs
+```
+
+The MCP server (`waka mcp`) and the JSON-lines REPL use the same sandbox by default, so an assistant such as Claude Code can be given a WakaWaka tool that runs whatever it writes without touching the rest of the machine.
+
+**Use case:** Let an agent write and run data-wrangling, scraping or calculation code on a developer's laptop or a shared server, with a guarantee it cannot run shell commands, read your SSH keys or phone home unless you allowed it.
+
+### One file to ship: self-contained tools
+
+`waka build` turns a program, and every `.wk` file it imports, into a single native executable. The result is about 1 MB, starts instantly and runs on any machine with the same OS and architecture: no interpreter, virtualenv, `node_modules`, DLLs or installer.
+
+```
+$ waka build news_agent.wk -o news
+$ scp news server:/usr/local/bin/      # that's the whole deployment
+$ ./news anthropic
+```
+
+The `waka` toolchain itself is the same kind of file: one ~1–2 MB download per platform for Linux, macOS, Windows and Android, with nothing to install.
+
+**Use case:** Hand a colleague, a customer or a CI job a small command-line tool (an LLM-powered helper, a report generator, a deploy script) as one file they can run, instead of instructions for setting up Python and its packages.
 
 ## Language Basics & Syntax
 
@@ -591,7 +622,7 @@ let msg: str = "hello";
 
 ### The `ai` module (Claude)
 
-`ai.complete`, `ai.chat`, `ai.json` (structured output against a JSON schema) and `ai.agent` call the Claude Messages API directly from WakaWaka. `ai.agent` runs a tool-use loop in which ordinary WakaWaka functions are the tools; their JSON schemas come from the parameter annotations.
+`ai.complete`, `ai.chat`, `ai.json` (structured output against a JSON schema) and `ai.agent` call the Claude Messages API directly from WakaWaka. `ai.agent` runs a tool-use loop in which ordinary WakaWaka functions are the tools; their JSON schemas come from the parameter annotations. When the model asks for several tools in one turn, they run at the same time on separate threads (results keep the model's order; pass `parallel: false` to run them one by one).
 
 ```
 fn weather(city: str) -> str { return f"Sunny and 22C in {city}"; }
@@ -690,7 +721,7 @@ WakaWaka is written in portable C99 with no third-party dependencies: the interp
 
 ### Prebuilt downloads
 
-Single-file `waka` binaries for Linux (x86_64, aarch64; glibc 2.17+), macOS (Apple Silicon, Intel) and Windows (x86_64) are on the GitHub Release and <https://vernallworks.com/downloads.php>. Rename the download to `waka` (`waka.exe` on Windows), make it executable (`chmod +x waka`), and put it on your PATH.
+Single-file `waka` binaries for Linux (x86_64, aarch64; glibc 2.17+), macOS (Apple Silicon, Intel), Windows (x86_64) and Android (aarch64, x86_64; Android 7+) are on the GitHub Release and <https://vernallworks.com/downloads.php>. Rename the download to `waka` (`waka.exe` on Windows), make it executable (`chmod +x waka`), and put it on your PATH.
 
 **Tip:** The binaries are not code-signed. On macOS, clear the download quarantine with `xattr -d com.apple.quarantine waka`; on Windows, SmartScreen may ask you to confirm the first run.
 
@@ -703,7 +734,14 @@ make test-asan       # sanitizers + garbage-collector stress
 build.bat            # Windows, from a Visual Studio Developer Command Prompt -> waka.exe
 make CC=x86_64-w64-mingw32-gcc EXE=.exe    # Windows with MinGW
 cmake -B build && cmake --build build      # any platform with CMake
+make CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang   # Android
 ```
+
+### Android
+
+The Android binaries run from a terminal app such as Termux, from `adb shell` (copy to `/data/local/tmp`), or bundled inside an app and started as a process. Shell literals use `/system/bin/sh` when `/bin/sh` is absent, and the temp directory falls back to `/data/local/tmp` when `TMPDIR` is unset. In Termux you can also build from source with `pkg install clang make && make`.
+
+iOS does not allow apps to start arbitrary executables, so there is no iOS command-line binary; running WakaWaka inside an iOS app would need an embeddable library build.
 
 ### Standalone executables
 
@@ -711,7 +749,7 @@ cmake -B build && cmake --build build      # any platform with CMake
 
 ### Automated builds (GitHub Actions)
 
-`.github/workflows/build.yml` builds on `ubuntu-22.04` and `ubuntu-22.04-arm` (inside manylinux2014 containers, so the binary needs only glibc 2.17; also tested on Debian 11), `macos-latest`, `macos-15-intel` and `windows-latest` (MSVC). Each binary runs the test suite and smoke tests away from the source tree (`run`, `check`, `eval --json`, the sandbox, `build` plus running the result, and an MCP round trip); a sanitizer job runs the tests under ASan/UBSan with a garbage collection every few allocations. A `v*` tag attaches the binaries, with SHA-256 files, to the GitHub Release.
+`.github/workflows/build.yml` builds on `ubuntu-22.04` and `ubuntu-22.04-arm` (inside manylinux2014 containers, so the binary needs only glibc 2.17; also tested on Debian 11), `macos-latest`, `macos-15-intel` and `windows-latest` (MSVC), and cross-compiles Android aarch64/x86_64 binaries with the NDK and runs the test suite on an Android emulator. Each binary runs the test suite and smoke tests away from the source tree (`run`, `check`, `eval --json`, the sandbox, `build` plus running the result, and an MCP round trip); a sanitizer job runs the tests under ASan/UBSan with a garbage collection every few allocations. A `v*` tag attaches the binaries, with SHA-256 files, to the GitHub Release.
 
 ### Changes from 1.x (Python implementation)
 

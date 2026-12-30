@@ -1002,10 +1002,12 @@ static Value json_from_text(Ctx *T, Value text) {
 
 static Value build_tools(Ctx *T, Value tools, Value fns);
 static Value call_tool(Ctx *T, Value fn, Value input, int *is_error);
+static Value run_tool_batch(Ctx *T, Value fns, Value names, Value inputs, Value pre_err, int parallel);
 
 static Value oa_agent(Ctx *T, Args *a, ProvSel *ps) {
     Value prompt = argn(a, 0, "prompt"), toolsv = kwarg(a, "tools"), fns = map_new(), tools, oatools, msgs, last = v_none(), steps = list_new(4);
     Value on_step = kwarg(a, "onStep");
+    int parallel = kwarg(a, "parallel").aux == 1 || truthy(kwarg(a, "parallel"));
     int64_t max_turns = arg_int(T, a, 99, "max_turns", arg_int(T, a, 99, "maxTurns", 20)), turn, i;
     if (toolsv.t != T_LIST) toolsv = list_new(0);
     tools = build_tools(T, toolsv, fns);
@@ -1035,27 +1037,34 @@ static Value oa_agent(Ctx *T, Args *a, ProvSel *ps) {
         list_push(msgs, msg);
         tc = map_get_c(msg, "tool_calls");
         if (tc.t != T_LIST || AS_LIST(tc)->len == 0) break;
-        for (i = 0; i < AS_LIST(tc)->len; i++) {
-            Value c = AS_LIST(tc)->items[i], f = map_get_c(c, "function"), name = map_get_c(f, "name"), args = map_get_c(f, "arguments");
-            Value input, fn, res, tr, step;
-            int is_err = 0;
-            input = args.t == T_STR ? json_parse(T, AS_STR(args)->data, (size_t)AS_STR(args)->len) : args;
-            if (T->sig) { T->sig = SIG_NONE; input = v_none(); res = str_c("error: tool arguments were not valid JSON"); is_err = 1; }
-            else if (map_get(NULL, fns, name, &fn)) res = call_tool(T, fn, input, &is_err);
-            else { res = str_fmt("error: unknown tool %s", cstr(name)); is_err = 1; }
+        {
+            Value names = list_new(4), inputs = list_new(4), pre = list_new(4), outs;
+            for (i = 0; i < AS_LIST(tc)->len; i++) {
+                Value c = AS_LIST(tc)->items[i], f = map_get_c(c, "function"), args = map_get_c(f, "arguments"), input;
+                input = args.t == T_STR ? json_parse(T, AS_STR(args)->data, (size_t)AS_STR(args)->len) : args;
+                if (T->sig) { T->sig = SIG_NONE; input = v_none(); list_push(pre, str_c("error: tool arguments were not valid JSON")); }
+                else list_push(pre, v_none());
+                list_push(names, map_get_c(f, "name"));
+                list_push(inputs, input);
+            }
+            outs = run_tool_batch(T, fns, names, inputs, pre, parallel);
             CHECK(T);
-            tr = map_new();
-            map_set_c(tr, "role", str_c("tool"));
-            map_set_c(tr, "tool_call_id", map_get_c(c, "id"));
-            map_set_c(tr, "content", res);
-            list_push(msgs, tr);
-            step = map_new();
-            map_set_c(step, "tool", name);
-            map_set_c(step, "input", input);
-            map_set_c(step, "output", res);
-            map_set_c(step, "error", v_bool(is_err));
-            list_push(steps, step);
-            if (on_step.t == T_FUNC || on_step.t == T_BUILTIN) { call1(T, on_step, step); CHECK(T); }
+            for (i = 0; i < AS_LIST(tc)->len; i++) {
+                Value c = AS_LIST(tc)->items[i], o = AS_LIST(outs)->items[i], res = AS_LIST(o)->items[0], tr, step;
+                int is_err = (int)AS_LIST(o)->items[1].u.i;
+                tr = map_new();
+                map_set_c(tr, "role", str_c("tool"));
+                map_set_c(tr, "tool_call_id", map_get_c(c, "id"));
+                map_set_c(tr, "content", res);
+                list_push(msgs, tr);
+                step = map_new();
+                map_set_c(step, "tool", AS_LIST(names)->items[i]);
+                map_set_c(step, "input", AS_LIST(inputs)->items[i]);
+                map_set_c(step, "output", res);
+                map_set_c(step, "error", v_bool(is_err));
+                list_push(steps, step);
+                if (on_step.t == T_FUNC || on_step.t == T_BUILTIN) { call1(T, on_step, step); CHECK(T); }
+            }
         }
     }
     if (last.t == T_NONE) return NONEV;
@@ -1263,6 +1272,106 @@ static Value call_tool(Ctx *T, Value fn, Value input, int *is_error) {
     }
 }
 
+
+/* ── tool execution: one thread per call when the model asks for several at once ── */
+typedef struct ToolJob { Interp *I; Value fn; Value input; Value result; int is_err; int done; const char *file; } ToolJob;
+
+static void tooljob_run2(ToolJob *j, void *base) {
+    WThread *th = thread_register(base);
+    Ctx *T2;
+    gil_acquire(th);
+    T2 = ctx_new(j->I, th);
+    T2->file = j->file;
+    j->result = call_tool(T2, j->fn, j->input, &j->is_err);
+    if (T2->sig) {   /* exit() or a limit inside a tool: report it to the model */
+        j->result = T2->sig == SIG_EXIT ? str_c("error: the tool called exit()") : str_fmt("error: %s", cstr(T2->errmsg));
+        j->is_err = 1;
+    }
+    j->done = 1;
+    gil_release(th);
+    thread_unregister(th);
+}
+static void tooljob_run(void *arg) {
+    volatile char base = 0;
+    tooljob_run2((ToolJob *)arg, (void *)&base);
+}
+
+/* returns a list of [result, is_err] pairs in call order; pre_err entries that are strings are errors decided earlier */
+static Value run_tool_batch(Ctx *T, Value fns, Value names, Value inputs, Value pre_err, int parallel) {
+    int64_t n = AS_LIST(names)->len, i, live = 0;
+    Value out = list_new(n), *fnv;
+    ToolJob **jobs;
+    fnv = (Value *)gc_alloc(sizeof(Value) * (size_t)(n + 1), GC_SCAN);
+    jobs = (ToolJob **)gc_alloc(sizeof(ToolJob *) * (size_t)(n + 1), GC_SCAN);
+    for (i = 0; i < n; i++) {
+        Value pr = AS_LIST(pre_err)->items[i];
+        fnv[i] = v_none();
+        if (pr.t == T_STR) continue;
+        if (!map_get(NULL, fns, AS_LIST(names)->items[i], &fnv[i])) fnv[i] = v_none();
+        else live++;
+    }
+    for (i = 0; i < n; i++) {
+        Value pair = list_new(2);
+        list_push(pair, v_none());
+        list_push(pair, v_int(0));
+        list_push(out, pair);
+    }
+    if (!parallel || live < 2) {
+        for (i = 0; i < n; i++) {
+            Value pr = AS_LIST(pre_err)->items[i], res;
+            int is_err = 0;
+            if (pr.t == T_STR) { res = pr; is_err = 1; }
+            else if (fnv[i].t == T_NONE) { res = str_fmt("error: unknown tool %s", cstr(AS_LIST(names)->items[i])); is_err = 1; }
+            else { res = call_tool(T, fnv[i], AS_LIST(inputs)->items[i], &is_err); CHECK(T); }
+            AS_LIST(AS_LIST(out)->items[i])->items[0] = res;
+            AS_LIST(AS_LIST(out)->items[i])->items[1] = v_int(is_err);
+        }
+        return out;
+    }
+    for (i = 0; i < n; i++) {
+        Value pr = AS_LIST(pre_err)->items[i];
+        jobs[i] = NULL;
+        if (pr.t == T_STR) { AS_LIST(AS_LIST(out)->items[i])->items[0] = pr; AS_LIST(AS_LIST(out)->items[i])->items[1] = v_int(1); continue; }
+        if (fnv[i].t == T_NONE) {
+            AS_LIST(AS_LIST(out)->items[i])->items[0] = str_fmt("error: unknown tool %s", cstr(AS_LIST(names)->items[i]));
+            AS_LIST(AS_LIST(out)->items[i])->items[1] = v_int(1);
+            continue;
+        }
+        jobs[i] = (ToolJob *)gc_alloc(sizeof(ToolJob), GC_SCAN);
+        jobs[i]->I = T->I;
+        jobs[i]->fn = fnv[i];
+        jobs[i]->input = AS_LIST(inputs)->items[i];
+        jobs[i]->file = T->file;
+        gc_pin(jobs[i]);
+        if (plat_thread_start(tooljob_run, jobs[i], 16u << 20) != 0) {
+            /* could not start a thread: run it here */
+            int is_err = 0;
+            gc_unpin(jobs[i]);
+            jobs[i]->result = call_tool(T, fnv[i], jobs[i]->input, &is_err);
+            CHECK(T);
+            jobs[i]->is_err = is_err;
+            jobs[i]->done = 2;
+        }
+    }
+    for (;;) {
+        int all = 1;
+        for (i = 0; i < n; i++) if (jobs[i] && !jobs[i]->done) { all = 0; break; }
+        if (all) break;
+        BLOCKING_BEGIN(T);
+        plat_sleep(0.001);
+        BLOCKING_END(T);
+        interp_tick(T);
+        if (T->sig) return NONEV;   /* time limit: the jobs stay pinned and finish on their own */
+    }
+    for (i = 0; i < n; i++) {
+        if (!jobs[i]) continue;
+        AS_LIST(AS_LIST(out)->items[i])->items[0] = jobs[i]->result;
+        AS_LIST(AS_LIST(out)->items[i])->items[1] = v_int(jobs[i]->is_err);
+        if (jobs[i]->done == 1) gc_unpin(jobs[i]);
+    }
+    return out;
+}
+
 static Value claude_agent(Ctx *T, Args *a);
 FN(ai_agent) {
     ProvSel ps;
@@ -1279,6 +1388,7 @@ static Value claude_agent(Ctx *T, Args *a) {
     Value prompt = argn(a, 0, "prompt"), toolsv = kwarg(a, "tools"), fns = map_new(), tools, msgs, body, last = v_none(), steps = list_new(4);
     int64_t max_turns = arg_int(T, a, 99, "max_turns", arg_int(T, a, 99, "maxTurns", 20)), turn;
     Value on_step = kwarg(a, "onStep");
+    int parallel = kwarg(a, "parallel").aux == 1 || truthy(kwarg(a, "parallel"));
     CHECK(T);
     if (toolsv.t != T_LIST) toolsv = list_new(0);
     tools = build_tools(T, toolsv, fns);
@@ -1304,27 +1414,36 @@ static Value claude_agent(Ctx *T, Args *a) {
         list_push(msgs, am);
         if (!str_eq_c(sr, "tool_use")) break;
         results = list_new(2);
-        for (i = 0; content.t == T_LIST && i < AS_LIST(content)->len; i++) {
-            Value blk = AS_LIST(content)->items[i], fn, res, tr, step;
-            int is_err = 0;
-            if (!str_eq_c(map_get_c(blk, "type"), "tool_use")) continue;
-            any = 1;
-            if (map_get(NULL, fns, map_get_c(blk, "name"), &fn)) res = call_tool(T, fn, map_get_c(blk, "input"), &is_err);
-            else { res = str_fmt("error: unknown tool %s", cstr(map_get_c(blk, "name"))); is_err = 1; }
+        {
+            Value names = list_new(4), inputs = list_new(4), pre = list_new(4), blks = list_new(4), outs;
+            for (i = 0; content.t == T_LIST && i < AS_LIST(content)->len; i++) {
+                Value blk = AS_LIST(content)->items[i];
+                if (!str_eq_c(map_get_c(blk, "type"), "tool_use")) continue;
+                any = 1;
+                list_push(blks, blk);
+                list_push(names, map_get_c(blk, "name"));
+                list_push(inputs, map_get_c(blk, "input"));
+                list_push(pre, v_none());
+            }
+            outs = run_tool_batch(T, fns, names, inputs, pre, parallel);
             CHECK(T);
-            tr = map_new();
-            map_set_c(tr, "type", str_c("tool_result"));
-            map_set_c(tr, "tool_use_id", map_get_c(blk, "id"));
-            map_set_c(tr, "content", res);
-            if (is_err) map_set_c(tr, "is_error", v_bool(1));
-            list_push(results, tr);
-            step = map_new();
-            map_set_c(step, "tool", map_get_c(blk, "name"));
-            map_set_c(step, "input", map_get_c(blk, "input"));
-            map_set_c(step, "output", res);
-            map_set_c(step, "error", v_bool(is_err));
-            list_push(steps, step);
-            if (on_step.t == T_FUNC || on_step.t == T_BUILTIN) { call1(T, on_step, step); CHECK(T); }
+            for (i = 0; i < AS_LIST(blks)->len; i++) {
+                Value blk = AS_LIST(blks)->items[i], o = AS_LIST(outs)->items[i], res = AS_LIST(o)->items[0], tr, step;
+                int is_err = (int)AS_LIST(o)->items[1].u.i;
+                tr = map_new();
+                map_set_c(tr, "type", str_c("tool_result"));
+                map_set_c(tr, "tool_use_id", map_get_c(blk, "id"));
+                map_set_c(tr, "content", res);
+                if (is_err) map_set_c(tr, "is_error", v_bool(1));
+                list_push(results, tr);
+                step = map_new();
+                map_set_c(step, "tool", AS_LIST(names)->items[i]);
+                map_set_c(step, "input", AS_LIST(inputs)->items[i]);
+                map_set_c(step, "output", res);
+                map_set_c(step, "error", v_bool(is_err));
+                list_push(steps, step);
+                if (on_step.t == T_FUNC || on_step.t == T_BUILTIN) { call1(T, on_step, step); CHECK(T); }
+            }
         }
         if (!any) break;
         list_push(msgs, user_msg(results));

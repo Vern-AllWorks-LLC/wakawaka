@@ -901,7 +901,7 @@ char *plat_temp_dir(void) {
     const char *t = getenv("TMPDIR");
     char *r;
     size_t l;
-    if (!t || !*t) t = "/tmp";
+    if (!t || !*t) t = plat_isdir("/tmp") ? "/tmp" : "/data/local/tmp";   /* Android has no /tmp */
     r = p_strdup(t);
     l = strlen(r);
     if (l > 1 && r[l - 1] == '/') r[l - 1] = 0;
@@ -945,7 +945,9 @@ static pid_t spawn_child(const char *const *argv, const char *shell_cmd, int in_
         dup2(out_fd, 1);
         if (err_fd >= 0) dup2(err_fd, 2);
         if (shell_cmd) {
-            execl("/bin/sh", "sh", "-c", shell_cmd, (char *)NULL);
+            /* Android has no /bin/sh */
+            const char *sh = access("/bin/sh", X_OK) == 0 ? "/bin/sh" : "/system/bin/sh";
+            execl(sh, "sh", "-c", shell_cmd, (char *)NULL);
         } else {
             execvp(argv[0], (char *const *)argv);
         }

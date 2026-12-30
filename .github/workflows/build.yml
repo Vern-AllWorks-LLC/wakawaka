@@ -1,7 +1,7 @@
 name: Build WakaWaka Binaries
 
 # Builds the single-file, dependency-free `waka` binary (pure C99) for Linux x86_64/aarch64,
-# macOS Apple Silicon/Intel and Windows x86_64, runs the test suite and smoke tests on each,
+# macOS Apple Silicon/Intel, Windows x86_64 and Android aarch64/x86_64 (tested on an emulator), runs the test suite and smoke tests on each,
 # and on a v* tag (or a manual run with publish=true) attaches the binaries to the GitHub Release.
 
 on:
@@ -136,6 +136,61 @@ jobs:
             release/${{ env.ASSET }}
             release/${{ env.ASSET }}.sha256
           generate_release_notes: true
+
+  android:
+    name: android (aarch64, x86_64)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build with the Android NDK
+        run: |
+          set -euo pipefail
+          TC="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          VERSION="${{ github.event.inputs.tag || github.ref_name }}"
+          case "$VERSION" in v*) ;; *) VERSION="dev-${GITHUB_SHA::7}" ;; esac
+          mkdir -p release
+          for arch in aarch64 x86_64; do
+            make clean >/dev/null
+            make CC="$TC/${arch}-linux-android24-clang" OPT="-O2"
+            "$TC/llvm-strip" waka
+            cp waka "release/waka-${VERSION}-android-${arch}"
+            (cd release && sha256sum "waka-${VERSION}-android-${arch}" > "waka-${VERSION}-android-${arch}.sha256")
+          done
+          ls -la release
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Test on an Android emulator (API 30, x86_64)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash tests/android_run.sh release/waka-${{ env.VERSION }}-android-x86_64
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: waka-${{ env.VERSION }}-android
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          files: release/*
 
   sanitizers:
     name: linux-asan-gc-stress

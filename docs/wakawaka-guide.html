@@ -149,6 +149,9 @@ footer a:hover { text-decoration: underline; }
   td { border-bottom-color: #ddd; }
   .callout { background: #f0f8ff; border-left-color: #333; }
   .feature-card { background: #f9f9f9; border-color: #ddd; }
+  pre code { color: #111; }
+  .callout strong, .feature-card h5 { color: #111; }
+  .callout.success { background: #effaf4; border-left-color: #10b981; }
   a { color: #0066cc; }
   footer { display: none; }
 }
@@ -233,11 +236,25 @@ footer a:hover { text-decoration: underline; }
 <h2 id="introduction">1. Introduction</h2>
 
 <h3>What is Wakawaka?</h3>
-<p>Wakawaka is a modern, multi-paradigm programming language developed by <strong>OpenCan.ai</strong>. It combines the safety of Rust, the concurrency of Go, the expressiveness of Python, and the compile-time power of Zig into a single cohesive language. The toolchain is a single dependency-free executable written in portable C99 that runs on Linux, macOS and Windows. Programs run directly with <code>waka run</code> or are packaged as standalone native executables with <code>waka build</code>. Wakawaka is built to be used by AI agents as well as people: structured JSON results, a capability sandbox, an MCP server and a native <code>ai</code> module for agentic programs.</p>
+<p>Wakawaka is a modern, multi-paradigm programming language developed by <strong>OpenCan.ai</strong>. It combines the safety of Rust, the concurrency of Go, the expressiveness of Python, and the compile-time power of Zig into a single cohesive language. The toolchain is a single dependency-free executable written in portable C99 that runs on Linux, macOS, Windows and Android. Programs run directly with <code>waka run</code> or are packaged as standalone native executables with <code>waka build</code>. Wakawaka is built to be used by AI agents as well as people: structured JSON results, a capability sandbox, an MCP server and a native <code>ai</code> module for agentic programs.</p>
+
+<h3>Why Wakawaka?</h3>
+<p>Two things set Wakawaka apart from general-purpose scripting languages:</p>
+<div class="callout success">
+<p><strong>A sandbox for code an AI agent wrote.</strong> <code>waka run --sandbox</code> starts with no shell, no network, no foreign-function interop, no environment variables and file access limited to the working and temp directories; each capability is granted by name (<code>--allow-net</code>, <code>--allow-read=./data</code>, &hellip;). Runs can be capped in time, memory, output and steps, and <code>--json</code> reports exactly what happened. The MCP server and JSON-lines REPL use the same sandbox by default, so an assistant can run whatever it writes without access to the rest of the machine &mdash; no containers required.</p>
+</div>
+<pre><code>waka run --sandbox --json --timeout 5 --max-memory 256 agent_wrote_this.wk
+waka run --sandbox --allow-net --allow-read=./data --timeout 30 report.wk</code></pre>
+<div class="callout success">
+<p><strong>One file to ship.</strong> <code>waka build app.wk -o app</code> turns a program and everything it imports into a single native executable of about 1&nbsp;MB that runs on any machine with the same OS and architecture: no interpreter, virtualenv, package manager or installer. The toolchain itself is the same kind of file &mdash; one download per platform.</p>
+</div>
+<pre><code>waka build news_agent.wk -o news
+scp news server:/usr/local/bin/      # that's the whole deployment</code></pre>
+<p>See <a href="#cli">CLI Toolchain</a> for every sandbox and limit flag, and <a href="#ai-agents">AI &amp; Agents</a> for the MCP server.</p>
 
 <div class="feature-grid">
   <div class="feature-card"><h5>Safe by Default</h5><p>Option types prevent null errors. Parameterized queries prevent SQL injection. Shell escaping prevents command injection.</p></div>
-  <div class="feature-card"><h5>Fast &amp; Portable</h5><p>One C99 binary with no dependencies on Linux, macOS and Windows. <code>waka build</code> turns a program into a standalone executable without a C compiler.</p></div>
+  <div class="feature-card"><h5>Fast &amp; Portable</h5><p>One C99 binary with no dependencies on Linux, macOS, Windows and Android. <code>waka build</code> turns a program into a standalone executable without a C compiler.</p></div>
   <div class="feature-card"><h5>Expressive</h5><p>Pattern matching, closures, pipe operator, f-strings, operator overloading, generics, and more.</p></div>
   <div class="feature-card"><h5>Concurrent</h5><p>Goroutines, channels, actors, async/await, and defer for safe resource cleanup.</p></div>
   <div class="feature-card"><h5>Integrated</h5><p>Built-in shell commands, SQL queries, Python interop, web server, ML and data libraries, and AI agents (Claude, xAI, DeepSeek, Moonshot, GLM, OpenRouter).</p></div>
@@ -1460,6 +1477,8 @@ println(result);    // "Mean = 3"</code></pre>
 <tr><td>Linux x86_64 / aarch64 (glibc 2.17+)</td><td>Full</td><td>Full</td><td>libpython3, libsqlite3, libcurl, OpenCL</td></tr>
 <tr><td>macOS Apple Silicon / Intel</td><td>Full</td><td>Full (ad-hoc signed)</td><td>libpython3, libsqlite3, libcurl, OpenCL</td></tr>
 <tr><td>Windows x86_64</td><td>Full (MSVC or MinGW)</td><td>Full</td><td>python3XY.dll, winsqlite3.dll, curl.exe, OpenCL.dll</td></tr>
+<tr><td>Android aarch64 / x86_64 (7.0+)</td><td>Full (Termux, <code>adb shell</code>, or started by an app)</td><td>Full</td><td>libsqlite3, curl (Termux), python (Termux)</td></tr>
+<tr><td>iOS</td><td colspan="3">Not available: iOS apps cannot start arbitrary executables. Embedding Wakawaka in an app would need a library build.</td></tr>
 </table>
 
 <!-- ============================================================ -->
@@ -1905,7 +1924,7 @@ println(math.abs(-42));        // 42</code></pre>
 <h2 id="ai-agents">35. AI &amp; Agents</h2>
 
 <h3>The <code>ai</code> Module</h3>
-<p>Call large language models directly from Wakawaka. <code>ai.agent</code> runs a tool-use loop in which ordinary Wakawaka functions are the tools; their JSON schemas come from the parameter annotations.</p>
+<p>Call large language models directly from Wakawaka. <code>ai.agent</code> runs a tool-use loop in which ordinary Wakawaka functions are the tools; their JSON schemas come from the parameter annotations. When the model requests several tools in one turn they run concurrently on separate threads, and the results are returned in the model's order (<code>parallel: false</code> runs them one at a time).</p>
 <pre><code>let r = ai.complete("Summarise in one line: ...", effort: "low");
 println(r.text);                       // also r.stop_reason, r.usage, r.model, r.provider
 

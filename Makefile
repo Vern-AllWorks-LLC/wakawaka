@@ -1,5 +1,6 @@
 # WakaWaka — pure C99 build. `make` builds ./waka; `make test` runs the test suite.
 # Windows: use build.bat (MSVC) or `make CC=x86_64-w64-mingw32-gcc EXE=.exe` (MinGW).
+# Android: make CC=$NDK/toolchains/llvm/prebuilt/<host>/bin/aarch64-linux-android24-clang   (or build in Termux with plain `make`)
 CC      ?= cc
 EXE     ?=
 OPT     ?= -O2
@@ -9,11 +10,13 @@ OBJ     := $(SRC:src/%.c=build/%.o)
 UNAME_S := $(shell uname -s 2>/dev/null)
 
 ifeq ($(EXE),.exe)
-  LIBS = -lws2_32 -lbcrypt -lshell32 -static
+  LIBS ?= -lws2_32 -lbcrypt -lshell32 -static
 else ifeq ($(UNAME_S),Darwin)
-  LIBS = -lm -lpthread
+  LIBS ?= -lm -lpthread
+else ifneq (,$(findstring android,$(CC)))
+  LIBS ?= -lm -ldl
 else
-  LIBS = -lm -lpthread -ldl
+  LIBS ?= -lm -lpthread -ldl
 endif
 
 all: waka$(EXE)
