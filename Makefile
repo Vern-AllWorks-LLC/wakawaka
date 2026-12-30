@@ -28,13 +28,13 @@ build:
 	mkdir -p build
 
 test: waka$(EXE)
-	tests/run_tests.sh ./waka$(EXE)
+	bash tests/run_tests.sh ./waka$(EXE)
 
 # GC/memory torture: sanitizers plus a collection every few allocations
 test-asan:
 	$(MAKE) clean
 	$(MAKE) OPT="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" LDFLAGS="-fsanitize=address,undefined"
-	WAKA_GC_STRESS=3 ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0 tests/run_tests.sh ./waka$(EXE)
+	WAKA_GC_STRESS=3 ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0 bash tests/run_tests.sh ./waka$(EXE)
 
 install: waka$(EXE)
 	install -m 755 waka$(EXE) $(DESTDIR)$(PREFIX)/bin/waka$(EXE)

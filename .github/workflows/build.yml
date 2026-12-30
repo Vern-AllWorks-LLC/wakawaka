@@ -82,7 +82,7 @@ jobs:
           echo "EXT=$EXT" >> "$GITHUB_ENV"
 
       - name: Test suite
-        run: tests/run_tests.sh "./waka${EXT}"
+        run: bash tests/run_tests.sh "./waka${EXT}"
 
       - name: Smoke tests (away from the source tree)
         run: |
